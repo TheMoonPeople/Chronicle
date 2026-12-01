@@ -50,7 +50,7 @@ struct Config : HostSettings {
     bool swap_keeps_lock_on = false;
     bool autosave = true;
     bool text_wipe = false; /**< Enables the developer text comparison and tuning tool. */
-#if defined(__SWITCH__)
+#if defined(DC_CONSOLE)
     bool interpolation = false;
 #else
     bool interpolation = true;
@@ -94,7 +94,7 @@ struct Config : HostSettings {
     int boss_shadow = 50;
 
     Config() {
-#if defined(__SWITCH__)
+#if defined(DC_CONSOLE)
         present_mode = ConfigPresentMode::Fifo;
         max_fps = 60.0;
         window_width = 0;

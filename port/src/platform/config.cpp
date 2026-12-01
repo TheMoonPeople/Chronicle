@@ -411,7 +411,7 @@ bool Apply(Config &config, std::string_view name, const Json &value) {
         return ApplyBindings(config, value);
     }
     if (name == "game.tick_rate") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         double rate = 0.0;
@@ -463,14 +463,14 @@ bool Apply(Config &config, std::string_view name, const Json &value) {
         return ReadLanguage(value, config.language);
     }
     if (name == "video.present_mode") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         return ReadPresentMode(value, config.present_mode);
 #endif
     }
     if (name == "video.interpolation") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         return ReadBool(value, config.interpolation);
@@ -488,7 +488,7 @@ bool Apply(Config &config, std::string_view name, const Json &value) {
         return true;
     }
     if (name == "video.max_fps") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         double fps = 0.0;
@@ -500,7 +500,7 @@ bool Apply(Config &config, std::string_view name, const Json &value) {
 #endif
     }
     if (name == "video.vsync") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         bool vsync = true;
@@ -512,7 +512,7 @@ bool Apply(Config &config, std::string_view name, const Json &value) {
 #endif
     }
     if (name == "video.width" || name == "video.height") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         if (!value.is_number_integer() || value.get<std::int64_t>() < 0 ||
@@ -524,14 +524,14 @@ bool Apply(Config &config, std::string_view name, const Json &value) {
 #endif
     }
     if (name == "video.fullscreen") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         return ReadBool(value, config.fullscreen);
 #endif
     }
     if (name == "video.aspect") {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
         return true;
 #else
         return ReadAspect(value, config.aspect);
@@ -545,7 +545,7 @@ bool Apply(Config &config, std::string_view name, const Json &value) {
         config.ui_scale = scale;
         return true;
     }
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
     if (name == "video.render_scale") {
         return true;
     }
@@ -691,12 +691,22 @@ namespace dc::platform {
 
 float ConfigDetailDistance() {
     float distance = g_config.detail_distance;
+#ifdef __vita__
+    // The Vita keeps retail's own distances unless the config asks for more.
+    return distance > 0.0f ? distance : 1.0f;
+#else
     return distance > 0.0f ? distance : std::numeric_limits<float>::infinity();
+#endif
 }
 
 float ConfigShadowDistance() {
     float distance = g_config.shadow_distance;
+#ifdef __vita__
+    // The Vita keeps retail's own distances unless the config asks for more.
+    return distance > 0.0f ? distance : 1.0f;
+#else
     return distance > 0.0f ? distance : std::numeric_limits<float>::infinity();
+#endif
 }
 
 Config ConfigParse(std::string_view text) {

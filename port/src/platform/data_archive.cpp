@@ -1,4 +1,8 @@
 #include "data_archive.hpp"
+#ifdef __vita__
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -16,6 +20,45 @@
 #include "stb_image.h"
 
 namespace dc::platform {
+
+#ifdef __vita__
+VitaArchiveFile::VitaArchiveFile(const std::filesystem::path &path, std::ios::openmode) {
+    fd_ = sceIoOpen(path.string().c_str(), SCE_O_RDONLY, 0);
+    ok_ = fd_ >= 0;
+}
+VitaArchiveFile::~VitaArchiveFile() {
+    if (fd_ >= 0) sceIoClose(fd_);
+}
+VitaArchiveFile &VitaArchiveFile::seekg(std::int64_t offset) {
+    position_ = offset;
+    return *this;
+}
+VitaArchiveFile &VitaArchiveFile::read(char *data, std::int64_t size) {
+    count_ = 0;
+    if (!ok_) return *this;
+    std::int64_t done = 0;
+    while (done < size) {
+        const int chunk = static_cast<int>(std::min<std::int64_t>(size - done, 16 * 1024 * 1024));
+        const int got = sceIoPread(fd_, data + done, chunk, position_ + done);
+        if (got <= 0) break;
+        done += got;
+    }
+    position_ += done;
+    count_ = done;
+    if (done != size) ok_ = false;
+    return *this;
+}
+VitaArchiveFile &VitaArchiveFile::ignore(std::int64_t size) {
+    position_ += size;
+    return *this;
+}
+std::uint64_t VitaArchiveFile::Size() const {
+    if (fd_ < 0) return 0;
+    const SceOff end = sceIoLseek(fd_, 0, SCE_SEEK_END);
+    return end < 0 ? 0 : static_cast<std::uint64_t>(end);
+}
+#endif
+
 
 namespace {
 
@@ -182,7 +225,11 @@ DataArchive::DataArchive(const std::filesystem::path &path)
         Invalid(path_, "cannot open ZIP archive");
     }
     std::error_code     error;
+#ifdef __vita__
+    const std::uint64_t file_size = stream_.Size();
+#else
     const std::uint64_t file_size = std::filesystem::file_size(path_, error);
+#endif
     if (error || file_size < kEndRecordSize) {
         Invalid(path_, "truncated ZIP archive");
     }
@@ -208,16 +255,38 @@ DataArchive::DataArchive(const std::filesystem::path &path)
     const std::span<const std::uint8_t> end = std::span<const std::uint8_t>(tail).subspan(end_at);
     const std::uint16_t                 disk = Read16(end, 4);
     const std::uint16_t                 central_disk = Read16(end, 6);
-    const std::uint16_t                 disk_entries = Read16(end, 8);
-    const std::uint16_t                 total_entries = Read16(end, 10);
-    const std::uint32_t                 central_size = Read32(end, 12);
-    const std::uint32_t                 central_offset = Read32(end, 16);
-    if (disk != 0 || central_disk != 0 || disk_entries != total_entries) {
+    std::uint64_t                       disk_entries = Read16(end, 8);
+    std::uint64_t                       total_entries = Read16(end, 10);
+    std::uint64_t                       central_size = Read32(end, 12);
+    std::uint64_t                       central_offset = Read32(end, 16);
+    if (disk != 0xFFFF && central_disk != 0xFFFF && (disk != 0 || central_disk != 0 || disk_entries != total_entries)) {
         Invalid(path_, "multi-disk ZIP archives are unsupported");
     }
     if (disk_entries == 0xFFFF || total_entries == 0xFFFF || central_size == 0xFFFFFFFF ||
         central_offset == 0xFFFFFFFF) {
-        Invalid(path_, "ZIP64 archives are unsupported");
+        // ZIP64: the locator just before the end record gives the ZIP64 end record's offset.
+        if (end_at < 20 || Read32(tail, end_at - 20) != 0x07064b50) {
+            Invalid(path_, "ZIP64 end record locator not found");
+        }
+        const std::uint64_t z64_offset = static_cast<std::uint64_t>(Read32(tail, end_at - 20 + 8)) |
+                                         (static_cast<std::uint64_t>(Read32(tail, end_at - 20 + 12)) << 32);
+        std::array<std::uint8_t, 56> z64{};
+        stream_.clear();
+        stream_.seekg(static_cast<std::streamoff>(z64_offset));
+        stream_.read(reinterpret_cast<char *>(z64.data()), z64.size());
+        if (std::cmp_not_equal(stream_.gcount(), z64.size()) || Read32(z64) != 0x06064b50) {
+            Invalid(path_, "invalid ZIP64 end record");
+        }
+        auto read64 = [&](std::size_t at) {
+            return static_cast<std::uint64_t>(Read32(z64, at)) | (static_cast<std::uint64_t>(Read32(z64, at + 4)) << 32);
+        };
+        disk_entries = read64(24);
+        total_entries = read64(32);
+        central_size = read64(40);
+        central_offset = read64(48);
+        if (disk_entries != total_entries) {
+            Invalid(path_, "multi-disk ZIP archives are unsupported");
+        }
     }
     const std::uint64_t trailer_offset = file_size - tail_size + end_at;
     central_directory_offset_ = central_offset;
@@ -238,7 +307,14 @@ DataArchive::DataArchive(const std::filesystem::path &path)
         }
         bulk_stream = std::make_unique<std::istringstream>(std::move(storage), std::ios::binary);
     }
+#ifdef __vita__
+    if (!bulk_stream) {
+        Invalid(path_, "ZIP central directory too large to index");
+    }
+    std::istream &central_stream = *bulk_stream;
+#else
     std::istream &central_stream = bulk_stream ? static_cast<std::istream &>(*bulk_stream) : stream_;
+#endif
     std::uint64_t consumed = 0;
     for (std::uint32_t index = 0; index < total_entries; ++index) {
         std::array<std::uint8_t, kCentralHeaderSize> header{};
@@ -249,18 +325,15 @@ DataArchive::DataArchive(const std::filesystem::path &path)
         const std::uint16_t flags = Read16(header, 8);
         const std::uint16_t method = Read16(header, 10);
         const std::uint32_t crc = Read32(header, 16);
-        const std::uint32_t compressed_size = Read32(header, 20);
-        const std::uint32_t size = Read32(header, 24);
+        std::uint64_t       compressed_size = Read32(header, 20);
+        std::uint64_t       size = Read32(header, 24);
         const std::uint16_t name_size = Read16(header, 28);
         const std::uint16_t extra_size = Read16(header, 30);
         const std::uint16_t comment_size = Read16(header, 32);
         const std::uint16_t entry_disk = Read16(header, 34);
-        const std::uint32_t local_offset = Read32(header, 42);
-        if (entry_disk != 0) {
+        std::uint64_t       local_offset = Read32(header, 42);
+        if (entry_disk != 0 && entry_disk != 0xFFFF) {
             Invalid(path_, "multi-disk ZIP entries are unsupported");
-        }
-        if (compressed_size == 0xFFFFFFFF || size == 0xFFFFFFFF || local_offset == 0xFFFFFFFF) {
-            Invalid(path_, "ZIP64 entries are unsupported");
         }
         if ((flags & ~kAllowedFlags) != 0 || (flags & kEncryptedFlag) != 0 || (flags & kStrongEncryptionFlag) != 0 ||
             (flags & kMaskedHeaderFlag) != 0) {
@@ -292,7 +365,18 @@ DataArchive::DataArchive(const std::filesystem::path &path)
                 Invalid(path_, "invalid ZIP extra field");
             }
             if (tag == kZip64ExtraTag) {
-                Invalid(path_, "ZIP64 entries are unsupported");
+                // The 64-bit values, in this order, of just the fields the header left at all ones.
+                std::size_t field = at;
+                auto next64 = [&](std::uint64_t &value) {
+                    if (value != 0xFFFFFFFF) return;
+                    if (field + 8 > at + length) Invalid(path_, "truncated ZIP64 extra field");
+                    value = static_cast<std::uint64_t>(Read32(extra, field)) |
+                            (static_cast<std::uint64_t>(Read32(extra, field + 4)) << 32);
+                    field += 8;
+                };
+                next64(size);
+                next64(compressed_size);
+                next64(local_offset);
             }
             at += length;
         }
@@ -301,11 +385,14 @@ DataArchive::DataArchive(const std::filesystem::path &path)
         if (consumed > central_size) {
             Invalid(path_, "ZIP central directory size mismatch");
         }
+        if (compressed_size > 0xFFFFFFFFull || size > 0x7FFFFFFFull) {
+            Invalid(path_, "ZIP entry too large");
+        }
         const bool directory = name.back() == '/';
         Record     record{
             .entry = {.name = std::move(name), .size = size},
             .crc = crc,
-            .compressed_size = compressed_size,
+            .compressed_size = static_cast<std::uint32_t>(compressed_size),
             .local_header_offset = local_offset,
             .method = static_cast<Method>(method),
             .flags = flags
@@ -493,8 +580,14 @@ bool DataArchive::Read(std::size_t index, std::span<std::uint8_t> output) const 
 }
 
 bool DataArchivePresent(const std::filesystem::path &data_root) {
+#ifdef __vita__
+    // newlib's stat can't describe a file over 2 GiB.
+    SceIoStat stat{};
+    return sceIoGetstat((data_root.parent_path() / "data.zip").string().c_str(), &stat) >= 0 && SCE_S_ISREG(stat.st_mode);
+#else
     std::error_code error;
     return std::filesystem::is_regular_file(data_root.parent_path() / "data.zip", error);
+#endif
 }
 
 } // namespace dc::platform

@@ -671,7 +671,7 @@ constexpr Row kAndroidDisplayRows[] = {
     kDisplayRows[11],
     kDisplayRows[12],
 };
-#elifdef __SWITCH__
+#elifdef DC_CONSOLE
 constexpr Row kSwitchDisplayRows[] = {
     kDisplayRows[5],
     kDisplayRows[7],
@@ -685,7 +685,7 @@ constexpr Row kSwitchDisplayRows[] = {
 std::span<const Row> DisplayRows() {
 #ifdef __ANDROID__
     return kAndroidDisplayRows;
-#elifdef __SWITCH__
+#elifdef DC_CONSOLE
     return kSwitchDisplayRows;
 #else
     return kDisplayRows;
