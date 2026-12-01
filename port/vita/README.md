@@ -14,8 +14,9 @@ PCH-2000 (firmware 3.65, HENkaku Ensō).
 
 ### Install
 
-1. On a PC, make `data.zip` from your disc with `dcdata` (built with the PC port):
-   `dcdata extract "Dark Cloud (USA).iso" data` then `dcdata pack data data.zip`.
+1. On a PC, make `data.zip` from your disc. `dcdata` (built with the PC port) reads the disc:
+   `dcdata extract "Dark Cloud (USA).iso" data`. The result is over 4 GB, which `dcdata pack` refuses,
+   so pack it with `python3 port/vita/pack_data_zip.py data data.zip` (a ZIP64 archive, no compression).
 2. Copy `data.zip` to `ux0:data/chronicle/` (VitaShell, SELECT for USB).
 3. Copy the `lang` and `glyphs` folders to `ux0:data/chronicle/save/`. A PC build puts both beside
    `darkcloud.exe`; in the source they are `port/lang` plus `tools/font/ChronicleSharp-Bold.ttf` as
