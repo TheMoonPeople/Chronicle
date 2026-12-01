@@ -17,7 +17,12 @@ PCH-2000 (firmware 3.65, HENkaku Ensō).
 1. On a PC, make `data.zip` from your disc with `dcdata` (built with the PC port):
    `dcdata extract "Dark Cloud (USA).iso" data` then `dcdata pack data data.zip`.
 2. Copy `data.zip` to `ux0:data/chronicle/` (VitaShell, SELECT for USB).
-3. Install `darkcloud.vpk` with VitaShell and start it from the LiveArea.
+3. Copy the `lang` and `glyphs` folders to `ux0:data/chronicle/save/`. A PC build puts both beside
+   `darkcloud.exe`; in the source they are `port/lang` plus `tools/font/ChronicleSharp-Bold.ttf` as
+   `lang/font.ttf` and `ChronicleSharp-Regular.ttf` as `lang/font_thin.ttf`, and `port/glyphs`. They hold
+   the fonts, the translated strings and the button symbols. The VPK cannot carry them (an `app0:` holding
+   them fails to launch with C1-2613-2), and the game also looks for them in its save folder.
+4. Install `darkcloud.vpk` with VitaShell and start it from the LiveArea.
 
 Launch to the title screen takes about 16 seconds.
 
