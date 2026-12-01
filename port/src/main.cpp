@@ -3,6 +3,8 @@
 #include <SDL3/SDL.h>
 
 #include "switch_main.hpp"
+#elif defined(__vita__)
+#include "vita_main.hpp"
 #endif
 
 #include <algorithm>
@@ -24,6 +26,9 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #define DC_ANDROID_TRACE(message) __android_log_write(ANDROID_LOG_INFO, "Chronicle", message)
+#elif defined(__vita__)
+// The Vita has no debugger attached: the startup checkpoints go to log.txt.
+#define DC_ANDROID_TRACE(message) (std::fprintf(stderr, "trace: %s\n", message), std::fflush(stderr))
 #else
 #define DC_ANDROID_TRACE(message) ((void) 0)
 #endif
@@ -108,11 +113,11 @@ float g_switch_render_scale = 0.0f;
     std::fprintf(stderr,
                  "usage: %s [--data DIR] [--save DIR] [--headless] [--frames N] [--screenshot PATH]\n"
                  "          [--input FILE]"
-#ifndef __SWITCH__
+#ifndef DC_CONSOLE
                  " [--width W] [--height H]"
 #endif
                  " [--offscreen]\n"
-#ifndef __SWITCH__
+#ifndef DC_CONSOLE
                  "          [--display-per-tick N]"
 #endif
                  " [--show-fps] [--jump MODE[:MAP]] [--fast-load]\n"
@@ -130,12 +135,12 @@ float g_switch_render_scale = 0.0f;
                  "  --frames N         stop after N frames of the game's main loop\n"
                  "  --screenshot PATH  write the last tick's image (no FPS counter) to PATH on exit\n"
                  "  --input FILE       drive pad 1 from a script (default: DC_INPUT); see docs/PC.md\n"
-#ifndef __SWITCH__
+#ifndef DC_CONSOLE
                  "  --width, --height  window size in pixels (default: config.json, then the monitor's)\n"
 #endif
                  "  --screenshot-fps   with --screenshot and --show-fps: the image as a window shows it, the\n"
                  "                     FPS counter over it\n"
-#ifndef __SWITCH__
+#ifndef DC_CONSOLE
                  "  --display-per-tick N  headless: also render N interpolated display frames per tick\n"
 #endif
                  "  --export-text DIR  write the game's message files to DIR as language JSON (docs/LOCALIZATION.md)\n"
@@ -189,7 +194,7 @@ Options ParseOptions(int argc, const char **argv) {
             options.input = value();
         } else if (arg == "--seed-save") {
             options.seed_save = value();
-#ifndef __SWITCH__
+#ifndef DC_CONSOLE
         } else if (arg == "--width") {
             options.width = static_cast<int>(number());
         } else if (arg == "--height") {
@@ -213,7 +218,7 @@ Options ParseOptions(int argc, const char **argv) {
             options.screenshot_fps = true;
         } else if (arg == "--perf-log") {
             options.perf_log = true;
-#ifndef __SWITCH__
+#ifndef DC_CONSOLE
         } else if (arg == "--display-per-tick") {
             options.display_per_tick = static_cast<int>(number());
 #endif
@@ -263,6 +268,8 @@ void RequireData() {
                      PathsDisplay(root).c_str(), why, PathsDisplay(root).c_str());
 #ifdef __SWITCH__
         SwitchShowMissingData();
+#elif defined(__vita__)
+        VitaShowMissingData();
 #endif
         std::exit(kExitNoData);
     }
@@ -271,7 +278,7 @@ void RequireData() {
 // The Options screen keeps the interface at 100%, so a size that takes the HUD past the window
 // cannot take the screen's own controls with it.
 gfx::FrameLayout Layout(const Config &config) {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
     return {.aspect = gfx::AspectMode::Fill, .ui_scale = MenuOptionOpen() ? 1.0f : config.ui_scale};
 #else
     return {.aspect = config.aspect == ConfigAspect::Auto ? gfx::AspectMode::Fill : gfx::AspectMode::Letterbox,
@@ -402,7 +409,7 @@ void ReportShaderProgress(uint32_t done, uint32_t total) {
 }
 
 gfx::PresentMode PresentMode(ConfigPresentMode mode) {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
     static_cast<void>(mode);
     return gfx::PresentMode::Fifo;
 #else
@@ -418,7 +425,7 @@ gfx::PresentMode PresentMode(ConfigPresentMode mode) {
 }
 
 GamePresentSettings PresentSettings(const Config &config) {
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
     return {.interpolation = false,
             .max_fps = 60.0,
             .display_per_tick = 0,
@@ -446,7 +453,7 @@ void ApplyConfigChange(const Config &before, const Config &after) {
     audio::DefaultMixer().SetMasterGain(after.master_volume);
     AudioSetSurround(after.surround);
     InputApplyConfig(after);
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
     ClockSetTickRate(60.0);
 #else
     if (after.tick_rate != before.tick_rate) {
@@ -594,24 +601,36 @@ int Run(int argc, const char **argv) {
     LoadInputScript(options.input);
 
     ConfigLoad();
+    DC_ANDROID_TRACE("Run: config loaded");
     audio::SoundtrackEnsure();
+    DC_ANDROID_TRACE("Run: soundtrack ensured");
     const Config &config = ConfigGet();
 
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
     DisplaySetOverrides(0, 0, options.headless);
 #else
     DisplaySetOverrides(options.width, options.height, options.headless);
 #endif
     WindowConfig window = DisplayWindowConfig(config);
+    DC_ANDROID_TRACE("Run: window config");
 #ifdef __SWITCH__
     SwitchDisplaySize(window.width, window.height);
+    window.fullscreen = false;
+#elif defined(__vita__)
+    VitaDisplaySize(window.width, window.height);
     window.fullscreen = false;
 #endif
     bool offscreen = options.offscreen || (options.headless && !gfx::HeadlessSurfaceAvailable());
     window.vulkan = !offscreen;
+#ifdef __vita__
+    // Phase 1 of the Vita port draws nothing (vita/src/gfx_null.cpp); the Vita has no Vulkan.
+    window.vulkan = false;
+#endif
+    DC_ANDROID_TRACE("Run: window init start");
     WindowInit(window);
     DC_ANDROID_TRACE("Run: window initialized");
     InputInit();
+    DC_ANDROID_TRACE("Run: input initialized");
 #ifdef __ANDROID__
     platform::TouchOverlaySetOpacity(config.touch_overlay_opacity / 100.0f);
 #endif
@@ -626,6 +645,8 @@ int Run(int argc, const char **argv) {
 #ifdef __SWITCH__
     SwitchConfigureRenderer(renderer);
     g_switch_render_scale = renderer.render_scale;
+#elif defined(__vita__)
+    VitaConfigureRenderer(renderer);
 #endif
     renderer.progress = ReportShaderProgress;
     renderer.offscreen = offscreen;
@@ -645,6 +666,7 @@ int Run(int argc, const char **argv) {
     renderer.render_scale = config.render_scale;
 #endif
     renderer.validation = renderer.validation || SettingsEnv("VULKAN_VALIDATION") != nullptr;
+    DC_ANDROID_TRACE("Run: renderer init start");
     gfx::RendererInit(WindowHandle(), renderer);
     GameLoadTraceCheckpoint("renderer_ready");
     DC_ANDROID_TRACE("Run: renderer initialized");
@@ -661,8 +683,9 @@ int Run(int argc, const char **argv) {
     audio::DefaultMixer().SetMasterGain(config.master_volume);
     AudioSetSurround(config.surround);
     AudioOutputStart(audio::DefaultMixer().Rate(), RenderAudio, nullptr);
+    DC_ANDROID_TRACE("Run: audio started");
 
-#ifdef __SWITCH__
+#ifdef DC_CONSOLE
     ClockSetTickRate(60.0);
 #else
     ClockSetTickRate(config.tick_rate);
@@ -687,7 +710,9 @@ int Run(int argc, const char **argv) {
     ConfigAddChangeHook(GameOptionsChanged);
     ConfigAddChangeHook(LocalizeConfigChanged);
 
+    DC_ANDROID_TRACE("Run: starting the game");
     int status = RunGame(argc, const_cast<char **>(argv));
+    DC_ANDROID_TRACE("Run: the game returned");
     GameStopPresentation();
     if (status == kExitOk && options.screenshot != nullptr) {
         status = Screenshot(options.screenshot);
@@ -720,6 +745,8 @@ int Run(int argc, const char **argv) {
 int main(int argc, const char **argv) {
 #ifdef __SWITCH__
     return dc::platform::SwitchMain(argc, argv, dc::app::Run);
+#elif defined(__vita__)
+    return dc::platform::VitaMain(argc, argv, dc::app::Run);
 #else
     return dc::app::Run(argc, argv);
 #endif

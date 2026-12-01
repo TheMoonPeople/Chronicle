@@ -59,15 +59,15 @@ namespace {
 // before read_buffer, in what retail's carving leaves of the preceding arena.
 constexpr std::size_t kReadBufferLead = 0x180000;
 
-constexpr int kMaxQuads = std::numeric_limits<int>::max() / kArenaHeadroom;
+constexpr int kMaxQuads = std::numeric_limits<int>::max() / kArenaHeadroom * kArenaHeadroomDivisor;
 
 void Carve(CDataAlloc2<1> *arena, int quads) {
     if (arena == nullptr || quads <= 0 || quads > kMaxQuads) {
         ArenaOverflow(arena, quads, kMaxQuads);
     }
     DataReadForgetPackCapacities(arena);
-    arena->base = ArenaBlock(arena, static_cast<std::size_t>(quads) * 16 * kArenaHeadroom);
-    arena->limit = quads * kArenaHeadroom;
+    arena->base = ArenaBlock(arena, static_cast<std::size_t>(ArenaScale(quads)) * 16);
+    arena->limit = ArenaScale(quads);
     arena->used = 0;
 }
 
@@ -81,7 +81,7 @@ u_long128 *CarvePackets(int quads, int which) {
     if (which < 0 || which >= 2 || quads <= 0 || quads > kMaxQuads) {
         ArenaOverflow("VIF packet buffer", quads, kMaxQuads);
     }
-    return reinterpret_cast<u_long128 *>(ArenaBlock(&kPacketOwners[which], static_cast<std::size_t>(quads) * 16 * kArenaHeadroom));
+    return reinterpret_cast<u_long128 *>(ArenaBlock(&kPacketOwners[which], static_cast<std::size_t>(ArenaScale(quads)) * 16));
 }
 
 void CarveReadBuffer(int quads) {
@@ -89,7 +89,7 @@ void CarveReadBuffer(int quads) {
         ArenaOverflow("file read buffer", quads, kMaxQuads);
     }
     DataReadForgetPackCapacities(read_buffer);
-    read_buffer = reinterpret_cast<u_int *>(ArenaBlock(static_cast<const void *>(&read_buffer), static_cast<std::size_t>(quads) * 16 * kArenaHeadroom, kReadBufferLead));
+    read_buffer = reinterpret_cast<u_int *>(ArenaBlock(static_cast<const void *>(&read_buffer), static_cast<std::size_t>(ArenaScale(quads)) * 16, kReadBufferLead));
 }
 
 } // namespace

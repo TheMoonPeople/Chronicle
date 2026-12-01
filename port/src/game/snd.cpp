@@ -1929,10 +1929,28 @@ void SndExit() {
     SndAmbientInit();
 }
 
+#ifdef __vita__
+}
+#include <psp2/kernel/processmgr.h>
+extern "C" void VitaLogicProf(int slot, unsigned long long us);
+namespace dc::game {
+#endif
 void SndStep() {
+#ifdef __vita__
+    unsigned long long t0 = sceKernelGetProcessTimeWide();
+    SndBgmFadeInOut();
+    unsigned long long t1 = sceKernelGetProcessTimeWide();
+    SndSeSeqStep();
+    unsigned long long t2 = sceKernelGetProcessTimeWide();
+    CSnd.Step();
+    unsigned long long t3 = sceKernelGetProcessTimeWide();
+    VitaLogicProf(4, t1 - t0 + (t3 - t2)); // bgm fades + driver step
+    VitaLogicProf(9, t2 - t1);             // sound effect sequences
+#else
     SndBgmFadeInOut();
     SndSeSeqStep();
     CSnd.Step();
+#endif
 }
 
 void SndInitSeTable() {

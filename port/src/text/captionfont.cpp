@@ -25,7 +25,12 @@ namespace dc::text::capfont {
 
 namespace {
 
+#ifdef __vita__
+// 1024: a 2048 RGBA atlas is 16 MB of the Vita's GPU memory, and every glyph added copies it.
+constexpr int kAtlasSize = 1024;
+#else
 constexpr int kAtlasSize = 2048;
+#endif
 // Transparent atlas padding prevents neighboring glyphs bleeding under linear sampling.
 constexpr int kPad = 1;
 

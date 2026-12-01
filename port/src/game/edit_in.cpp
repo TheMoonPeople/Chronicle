@@ -58,6 +58,10 @@
 #include "texture.hpp"
 #include "water.hpp"
 
+#ifdef __vita__
+namespace gfx { bool VitaTickShown(); }
+#endif
+
 namespace dc::game {
 
 using namespace dc::input;
@@ -931,6 +935,9 @@ void MainDraw() {
 
     EdDrawOffMap = EdEventInfo.suppress_background;
     EdDrawOffMapShadow = EdEventInfo.suppress_shadows;
+#ifdef __vita__
+    if (!gfx::VitaTickShown()) EdDrawOffMapShadow = 1; // no picture this tick: no shadow volumes
+#endif
     EdIn_Chara->GetPosition(position);
 
     if (EdDrawOffMap == 0) {

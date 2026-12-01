@@ -182,6 +182,12 @@ void BreakReadBG() {
 }
 
 void InitCDFile() {
+#ifdef __vita__
+    // The data was indexed when it was found, seconds ago; a second pass over it costs the Vita six more.
+    if (DataReadIndexed()) {
+        return;
+    }
+#endif
     DataReadIndex();
 }
 

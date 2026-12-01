@@ -17,6 +17,10 @@
 #include "texture.hpp"
 #include "vu0_ops.hpp"
 
+#ifdef __vita__
+namespace gfx { bool VitaPerfMode(); }
+#endif
+
 namespace dc::game {
 
 using namespace dc::render;
@@ -111,6 +115,11 @@ struct Refraction {
 bool PrepareRefraction(Refraction &refraction) {
     static gfx::TextureHandle pictured = gfx::kNullTexture;
     static unsigned           copies = 0;
+#ifdef __vita__
+    if (gfx::VitaPerfMode()) {
+        return false; // performance mode: the one-pass water from the game's copy of the frame
+    }
+#endif
 
     if (gfx::CurrentRenderTarget() != gfx::kMainTarget) {
         return false;

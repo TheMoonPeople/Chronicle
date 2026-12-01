@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -16,6 +17,10 @@
 #include <cstring>
 #include <initializer_list>
 #include <optional>
+
+#ifdef __vita__
+#include <psp2/display.h>
+#endif
 
 #include "app/gameloop.hpp"
 #include "collision.hpp"
@@ -389,9 +394,35 @@ void MGInitVSyncCallBack(int (*callback)(int)) {
 // The renderer builds no VIF packets; nothing reads the packet builders.
 void MGInitVif1Packet(u_long128 * /*buffer0*/, u_long128 * /*buffer1*/) {}
 
+#ifdef __vita__
+// The Vita's pacing (see MGEndFrame): when each tick's logic should end, one game step at a time.
+extern "C" volatile int g_vita_tick_late; // gfx_vgl.cpp: a late tick is not rendered
+extern "C" unsigned long long g_vita_wait_us; // gfx_vgl.cpp: time spent waiting for the next step
+extern "C" void VitaProfAdd(int slot, unsigned long long us); // gfx_vgl.cpp
+namespace {
+unsigned long long VitaNowUs() {
+    return static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now().time_since_epoch())
+                                               .count());
+}
+} // namespace
+namespace {
+// The game steps once per vertical blank (59.94 a second, an NTSC PS2's rate), so the pictures it
+// makes and the screen's refreshes never drift apart. g_vita_next_step is when the tick now running
+// began by that schedule; g_vita_step_vcount the blank's number.
+std::chrono::steady_clock::time_point g_vita_next_step{};
+int                                   g_vita_step_vcount = 0;
+constexpr auto kVitaStep = std::chrono::microseconds(16683);
+}
+unsigned long long g_vita_endframe_end_us = 0;
+#endif
+
 // A tick records its drawing as a display list; MGEndFrame renders it. A frame someone opened
 // with gfx::BeginFrame is drawn into as it is.
 void MGBeginFrame() {
+#ifdef __vita__
+    if (g_vita_endframe_end_us != 0) VitaProfAdd(4, VitaNowUs() - g_vita_endframe_end_us); // between frames
+#endif
     if (!gfx::InFrame()) {
         gfx::BeginRecording();
         if (MGPortTakeInterpolationCut()) {
@@ -436,7 +467,21 @@ void MGBeginFrame() {
 // Retail waits for the next VSync unless one already passed while the frame was built and the
 // game asked not to wait twice (mgWaitVSync 0). The count only moves when the clock is pumped, so
 // it is pumped first to see whether a tick went by.
+
 void MGEndFrame() {
+#ifdef __vita__
+    const unsigned long long vita_t0 = VitaNowUs();
+    unsigned long long       vita_t1 = vita_t0, vita_t2 = vita_t0;
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (g_vita_next_step == std::chrono::steady_clock::time_point{}) {
+            g_vita_next_step = now;
+            g_vita_step_vcount = sceDisplayGetVcount();
+        }
+        // Late: this tick is ending more than 2 ms past the blank the next one should begin on.
+        g_vita_tick_late = now > g_vita_next_step + kVitaStep + std::chrono::milliseconds(2) ? 1 : 0;
+    }
+#endif
     static const bool                        trace_phases = std::getenv("DC_PERF_END_FRAME") != nullptr;
     std::array<EndFrameClock::time_point, 5> stamps{};
     uint32_t                                 depth_picks = 0;
@@ -470,10 +515,16 @@ void MGEndFrame() {
         if (gfx::Recording()) {
             textwipe::DrawDivider();
             list = gfx::EndRecording();
+#ifdef __vita__
+            vita_t1 = VitaNowUs();
+#endif
             if (trace_phases) {
                 stamps[2] = EndFrameClock::now();
             }
             app::GameRenderTick(list);
+#ifdef __vita__
+            vita_t2 = VitaNowUs();
+#endif
             sceVu0CopyMatrix(g_tick_view, mgRenderInfo.view_scaled);
             g_have_tick_view = true;
         } else {
@@ -506,6 +557,43 @@ void MGEndFrame() {
     if (trace_phases) {
         NoteEndFramePhases(stamps, depth_picks);
     }
+#ifdef __vita__
+    // One game step every 1/60 s by its own schedule rather than the next wall-clock tick: a step
+    // that ran long is followed at once by the next, so the game keeps its speed (the renderer skips
+    // drawing late ticks) instead of slowing to the frame rate.
+    g_vita_next_step += kVitaStep;
+    g_vita_step_vcount++;
+    {
+        const int behind = sceDisplayGetVcount() - g_vita_step_vcount;
+        // More than two ticks behind (a load, a stall, or a view the Vita can't keep up with): the
+        // lost time is let go. Making it all up afterwards ran the game visibly fast for a moment.
+        if (behind > 2 || behind < -6) {
+            g_vita_step_vcount = sceDisplayGetVcount();
+            g_vita_next_step = std::chrono::steady_clock::now();
+        }
+    }
+    if (!mgWaitVSync) {
+        ClockPump();
+    }
+    const auto wait_start = std::chrono::steady_clock::now();
+    if (sceDisplayGetVcount() < g_vita_step_vcount) {
+        // On time: the tick's picture is presented, then the next tick waits for its blank.
+        app::GamePresentBetweenTicks(ClockTickFraction(), g_vita_next_step);
+        // At most a few blanks, and the count taken again after: it may wrap.
+        for (int waits = 0; waits < 3 && sceDisplayGetVcount() < g_vita_step_vcount; waits++) {
+            sceDisplayWaitVblankStart();
+        }
+        g_vita_step_vcount = sceDisplayGetVcount();
+        g_vita_next_step = std::chrono::steady_clock::now();
+        ClockPump();
+    } else if (mgWaitVSync) {
+        // A late tick still pumps the clock once: the pump is where the pad is read, and a screen
+        // that waits for the sync (the menus) lost its input while no tick came in early.
+        ClockPump();
+    }
+    g_vita_wait_us += static_cast<unsigned long long>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - wait_start).count());
+#else
     if (!mgWaitVSync) {
         ClockPump();
     }
@@ -513,8 +601,20 @@ void MGEndFrame() {
         ClockWaitNextTick(app::GamePresentBetweenTicks);
         ClockPump();
     }
+#endif
     g_old_vcount = static_cast<int>(ClockTickCount());
+#ifdef __vita__
+    const unsigned long long vita_t3 = VitaNowUs();
+#endif
     app::GamePresentTickEnd();
+#ifdef __vita__
+    const unsigned long long vita_t4 = VitaNowUs();
+    VitaProfAdd(0, vita_t1 - vita_t0); // MGEndFrame up to the end of recording
+    VitaProfAdd(1, vita_t2 - vita_t1); // GameRenderTick
+    VitaProfAdd(2, vita_t3 - vita_t2); // picks, pacing, pumps
+    VitaProfAdd(3, vita_t4 - vita_t3); // GamePresentTickEnd
+    g_vita_endframe_end_us = vita_t4;
+#endif
 
     DBuffID = !DBuffID;
 }
