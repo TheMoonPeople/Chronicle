@@ -110,6 +110,11 @@ Draw3DExtent Draw3DVisibleExtent() {
     float                           height = info ? static_cast<float>(info->height) : kScreenHeight;
     float                           wider = std::max({0.0f, -visible.x, visible.x + visible.w - width});
     float                           taller = std::max({0.0f, -visible.y, visible.y + visible.h - height});
+#ifdef __vita__
+    // A small margin past what the target shows, so pieces at the very edge never drop out early.
+    wider += 16.0f;
+    taller += 12.0f;
+#endif
     return {.half_width = kScreenWidth * 0.5f + wider,
             .half_height = SCREEN_HALF_HEIGHT_F + taller / MGPortTargetRowScale(target)};
 }

@@ -104,7 +104,7 @@ struct Volume {
     std::vector<uint32_t> cap;
 };
 
-bool ShadowHashEnabled() {
+[[maybe_unused]] bool ShadowHashEnabled() {
     static const bool enabled = [] {
         const char *setting = std::getenv("DC_PERF_SHADOW_HASH");
         return setting != nullptr && std::strcmp(setting, "1") == 0;
@@ -231,7 +231,7 @@ void HashShadowSize(uint64_t &hash, uint64_t value) {
     HashShadowWord(hash, static_cast<uint32_t>(value >> 32));
 }
 
-void NoteFastShadowHash(const Volume &volume, bool away_only) {
+[[maybe_unused]] void NoteFastShadowHash(const Volume &volume, bool away_only) {
     static uint64_t hash = kShadowHashOffset;
     static uint64_t calls = 0;
     static unsigned count = 0;
@@ -466,7 +466,7 @@ float NearPlane(const Projection &projection) {
     return a < 1.0f ? b / (1.0f - a) : 0.0f;
 }
 
-void ClearVolume(Volume &volume) {
+[[maybe_unused]] void ClearVolume(Volume &volume) {
     volume.vertices.clear();
     volume.both.clear();
     volume.away.clear();
@@ -543,13 +543,14 @@ struct Prism {
     Vec3 drop[3];
     bool selected;
     bool solid;
+    bool down; // PrismThickness's winding, kept for the Vita's builder
 };
 
 // Whether the side of prism a across its edge (corner edge to edge + 1) is cancelled by the
 // neighbour's: both prisms lie on opposite sides of the plane through the edge and the drop
 // direction, so they share that quad with opposite outward windings and the adding and subtracting
 // passes count it out. Anything less certain keeps the side.
-bool SideCancelled(const Prism &a, const Prism &b, int edge) {
+[[maybe_unused]] bool SideCancelled(const Prism &a, const Prism &b, int edge) {
     int   next = (edge + 1) % 3;
     Vec3  base = a.top[edge];
     Vec3  normal = Cross(a.top[next] - base, a.drop[edge] - base);
@@ -617,6 +618,67 @@ void DrawVolume(const Volume &volume, const Projection &projection, const Render
     current.alpha.bits.d = 1;
     current.alpha.bits.fix = 0x80;
 }
+
+#ifdef __vita__
+// The Vita builds a few hundred prisms a picture on a 444 MHz core, where the general code above
+// costs milliseconds. These do the same work with less arithmetic.
+//
+// SideCancelled without square roots (lengths compared squared) and looking only at the two
+// corners of each prism that are off the shared edge: the four on it lie in the plane by
+// construction and never decide the side. b_edge is the shared edge as b numbers it.
+bool SideCancelledFast(const Prism &a, int edge, const Prism &b, int b_edge) {
+    const int   next = (edge + 1) % 3;
+    const int   third = (edge + 2) % 3;
+    const int   b_third = (b_edge + 2) % 3;
+    const Vec3  base = a.top[edge];
+    const Vec3  normal = Cross(a.top[next] - base, a.drop[edge] - base);
+    const float scale2 = Dot(normal, normal);
+    if (!std::isfinite(scale2) || !(scale2 > 0.0f)) {
+        return false;
+    }
+    const float tolerance = 1e-10f * scale2; // (1e-5 * |normal|)^2
+    const Vec3  far_corner = a.drop[next] - base;
+    const float planar = Dot(normal, far_corner);
+    if (!(planar * planar <= tolerance * Dot(far_corner, far_corner))) {
+        return false;
+    }
+    const auto side = [&](const Vec3 &top, const Vec3 &drop) {
+        float result = 0.0f;
+        for (const Vec3 *corner : {&top, &drop}) {
+            const Vec3  offset = *corner - base;
+            const float distance = Dot(normal, offset);
+            if (distance * distance > tolerance * Dot(offset, offset)) {
+                if (result != 0.0f && (distance < 0.0f) != (result < 0.0f)) {
+                    return 0.0f;
+                }
+                result = distance;
+            }
+        }
+        return result;
+    };
+    const float side_a = side(a.top[third], a.drop[third]);
+    if (side_a == 0.0f) {
+        return false;
+    }
+    const float side_b = side(b.top[b_third], b.drop[b_third]);
+    return side_b != 0.0f && (side_a < 0.0f) != (side_b < 0.0f);
+}
+
+void DrawCountSpan(std::span<const gfx::Vertex3D> vertices, std::span<const uint32_t> indices,
+                   const Projection &projection, const RenderInfo &info, bool add) {
+    gfx::MeshConstants constants = {};
+    std::memcpy(constants.mvp, projection.eye_to_clip, sizeof(constants.mvp));
+    constants.flags = gfx::kMeshShadow;
+    constants.diffuse[0] = constants.diffuse[1] = constants.diffuse[2] = 1.0f / 128.0f;
+    constants.diffuse[3] = 0.5f;
+
+    gfx::DrawState state = Draw3DState(info, false);
+    state.cull = add ? gfx::CullMode::Back : gfx::CullMode::Front;
+    Draw3DShadowCount(state, !add);
+    gfx::DrawMeshImmediate(vertices, indices, constants, {}, state,
+                           projection.has_transform ? &projection.transform : nullptr);
+}
+#endif
 
 bool DirectShadowClipEnabled() {
     static const bool enabled = [] {
@@ -739,7 +801,9 @@ int CVisualShadow::DrawVu1(u_int *packet, float (*matrix)[4], RenderInfo *info, 
     // Every selected triangle's prism is built first; each side is then left out where the
     // neighbouring triangle's prism lies across it and has the same quad with the opposite winding.
     static thread_local std::vector<Prism> prisms;
+#ifndef __vita__
     static thread_local Volume             volume;
+#endif
     const size_t                           triangles = visual->vertices.size() / 3;
     const bool                             linked = visual->shadow_neighbours.size() == triangles;
     prisms.resize(triangles);
@@ -759,8 +823,110 @@ int CVisualShadow::DrawVu1(u_int *packet, float (*matrix)[4], RenderInfo *info, 
             Corners(projection, local, prism.top, prism.drop);
             bool down = false;
             prism.solid = PrismThickness(prism.top, prism.drop, down);
+            prism.down = down;
         }
     }
+#ifdef __vita__
+    // The same prisms, faces and order as the loop below makes, written straight into buffers that
+    // are kept between calls, each pair of neighbours tested once.
+    static thread_local std::vector<gfx::Vertex3D> fast_vertices;
+    static thread_local std::vector<uint32_t>      fast_indices;
+    static thread_local std::vector<uint8_t>       keep;
+    if (fast_vertices.size() < triangles * 6) {
+        gfx::Vertex3D blank = {};
+        blank.color[0] = blank.color[1] = blank.color[2] = blank.color[3] = 0x80;
+        fast_vertices.resize(triangles * 6, blank);
+    }
+    if (fast_indices.size() < triangles * 24) {
+        fast_indices.resize(triangles * 24);
+    }
+    keep.assign(triangles, 7);
+    uint32_t  vertex_count = 0;
+    uint32_t *index = fast_indices.data();
+    for (size_t triangle = 0; triangle < triangles; triangle++) {
+        const Prism &prism = prisms[triangle];
+        if (!prism.solid) {
+            continue;
+        }
+        if (linked) {
+            for (int edge = 0; edge < 3; edge++) {
+                const int32_t link = visual->shadow_neighbours[triangle][edge];
+                if (link < 0) {
+                    continue;
+                }
+                const auto other = static_cast<size_t>(link / 4);
+                // The lower triangle of a pair decides for both.
+                if (other <= triangle || !prisms[other].solid) {
+                    continue;
+                }
+                if (SideCancelledFast(prism, edge, prisms[other], link % 4)) {
+                    keep[triangle] &= static_cast<uint8_t>(~(1u << edge));
+                    keep[other] &= static_cast<uint8_t>(~(1u << (link % 4)));
+                }
+            }
+        }
+        const uint32_t first = vertex_count;
+        gfx::Vertex3D *vertex = fast_vertices.data() + first;
+        for (int i = 0; i < 3; i++) {
+            vertex[i].position[0] = prism.top[i].x;
+            vertex[i].position[1] = prism.top[i].y;
+            vertex[i].position[2] = prism.top[i].z;
+            vertex[3 + i].position[0] = prism.drop[i].x;
+            vertex[3 + i].position[1] = prism.drop[i].y;
+            vertex[3 + i].position[2] = prism.drop[i].z;
+        }
+        vertex_count += 6;
+        if (prism.down) {
+            *index++ = first;     *index++ = first + 1; *index++ = first + 2;
+            *index++ = first + 5; *index++ = first + 4; *index++ = first + 3;
+        } else {
+            *index++ = first + 2; *index++ = first + 1; *index++ = first;
+            *index++ = first + 3; *index++ = first + 4; *index++ = first + 5;
+        }
+        for (uint32_t edge = 0; edge < 3; edge++) {
+            if ((keep[triangle] & (1u << edge)) == 0) {
+                continue;
+            }
+            const uint32_t next = (edge + 1) % 3;
+            const uint32_t a = first + edge, b = first + 3 + edge, c = first + 3 + next, d = first + next;
+            if (prism.down) {
+                *index++ = a; *index++ = b; *index++ = c;
+                *index++ = a; *index++ = c; *index++ = d;
+            } else {
+                *index++ = d; *index++ = c; *index++ = b;
+                *index++ = d; *index++ = b; *index++ = a;
+            }
+        }
+    }
+    const auto   index_count = static_cast<size_t>(index - fast_indices.data());
+    const auto   fast_built = trace_fast ? ShadowVolumeClock::now() : ShadowVolumeClock::time_point{};
+    if (index_count != 0) {
+        const std::span<const gfx::Vertex3D> vertex_span(fast_vertices.data(), vertex_count);
+        const std::span<const uint32_t>      index_span(fast_indices.data(), index_count);
+        DrawCountSpan(vertex_span, index_span, projection, *info, true);
+        DrawCountSpan(vertex_span, index_span, projection, *info, false);
+    }
+    {
+        // The GS is left with the subtracting pass's ALPHA.
+        MGPortRegisters &current = MGPortCurrent();
+        current.alpha.bits.a = 2;
+        current.alpha.bits.b = 0;
+        current.alpha.bits.c = 2;
+        current.alpha.bits.d = 1;
+        current.alpha.bits.fix = 0x80;
+    }
+    if (trace_fast) {
+        const auto fast_drawn = ShadowVolumeClock::now();
+        fast_counts[static_cast<size_t>(FastShadowCount::Triangles)] = triangles;
+        fast_counts[static_cast<size_t>(FastShadowCount::Prisms)] = vertex_count / 6;
+        fast_counts[static_cast<size_t>(FastShadowCount::Vertices)] = vertex_count;
+        fast_counts[static_cast<size_t>(FastShadowCount::Indices)] = index_count;
+        fast_counts[static_cast<size_t>(FastShadowCount::AwayOnlyCalls)] = away_only ? 1 : 0;
+        fast_counts[static_cast<size_t>(FastShadowCount::EveryCalls)] = away_only ? 0 : 1;
+        NoteFastShadowPhases(fast_start, fast_built, fast_drawn, fast_counts);
+    }
+    return 0;
+#else
     ClearVolume(volume);
     volume.both.reserve(triangles * 24);
     for (size_t triangle = 0; triangle < triangles; triangle++) {
@@ -803,6 +969,7 @@ int CVisualShadow::DrawVu1(u_int *packet, float (*matrix)[4], RenderInfo *info, 
         }
     }
     return 0;
+#endif
 }
 
 int CVisualShadow::DrawVu1(sceVif1Packet * /*packet*/, float (*matrix)[4], RenderInfo *info, VU1_PROGRAM program,

@@ -58,6 +58,8 @@ namespace {
 constexpr std::size_t kArchiveBytes = 320000 + 2048;
 
 int hold_count;
+// Set once the load behind the screen is done: the rest of the card or logos is cut short.
+bool hurry = false;
 
 // The sprite the last vertical sync would have sent; the idle hook draws it.
 struct LoadingSprite {
@@ -269,8 +271,13 @@ void now_loading_off() {
     now_loding_off = 1;
 }
 
+void now_loading_hurry() {
+    hurry = true;
+}
+
 void init_now_loading(int title_number) {
     end_flag = 1;
+    hurry = false;
 
     if (now_loding_off != 0) {
         now_loding_off = 0;
@@ -345,6 +352,9 @@ namespace {
 
 // --fast-load, a test hook: the holds take two ticks.
 int Hold(int ticks) {
+    if (hurry) {
+        return ticks >= 200 ? 45 : ticks >= 120 ? 20 : 5; // a logo, an area card, the gap between logos
+    }
     return GameFastLoad() ? 2 : ticks;
 }
 
@@ -354,6 +364,13 @@ int VSyncCallBack_Load(int /*field*/) {
     if (end_flag) {
         now_loading_vsync_end = 1;
         return 0;
+    }
+
+    if (hurry) {
+        // Fades in a quarter of a second, and no long hold left running.
+        const bool logos = map_title_no == 0x321;
+        col_add = (col_add < 0.0f ? -1.0f : 1.0f) * (logos ? 4.0f : 8.0f);
+        hold_count = std::min(hold_count, col_cnt >= 128.0f ? (logos ? 45 : 20) : 5);
     }
 
     if (nl_start_cnt == 0) {
