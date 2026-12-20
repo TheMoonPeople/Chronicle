@@ -677,25 +677,6 @@ CObject &CObject::operator=(const CObject &source) {
 
 namespace {
 
-/** CWater's members as its copy assignment reaches them. */
-struct DraftWaterLayout {
-    s32            rows;              /**< Grid rows the surface is divided into. */
-    s32            columns;           /**< Grid columns the surface is divided into. */
-    float         *height;            /**< Wave heights the surface currently draws from. */
-    float          height_buffers[2]; /**< The two wave-height buffers. */
-    sceVu0FVECTOR  vertex[4];         /**< The four corners of the surface. */
-    u_int         *packet;            /**< First VU packet of the surface. */
-    float          buffer_packets[2]; /**< VU packets for each display buffer. */
-    CVisualPolyVu1 visual;            /**< Draws the polygons of the surface. */
-    float          color;             /**< Red, green, blue and alpha channels of the surface. */
-    float          wave_speed;        /**< Speed the ripples travel across the grid at. */
-    float          damping;           /**< Rate the ripples lose height at. */
-    float          height_scale;      /**< Scale from a wave height to the vertical displacement of its vertex. */
-    float          distortion;        /**< Scale from a height difference to the texture-coordinate shift it causes. */
-    s32            tags_built;        /**< Set once both packets hold their tags. */
-    CFrameVu1      frame;             /**< Frame that places the surface. */
-};
-
 /** CVisualVu1's full layout: CVisual's words, then the vector-unit block and its size. */
 struct DraftVisualVu1Layout {
     CVisual base;       /**< The base visual's words. */
@@ -707,8 +688,26 @@ struct DraftVisualVu1Layout {
 
 } // namespace
 
+// Field by field: a copy through retail's layout, whose buffer pointers were four bytes, left the
+// back floor's second wave buffer null, and Hamon read through it.
 CWater &CWater::operator=(CWater &src) {
-    *reinterpret_cast<DraftWaterLayout *>(this) = *reinterpret_cast<DraftWaterLayout *>(&src);
+    rows = src.rows;
+    columns = src.columns;
+    height = src.height;
+    height_a = src.height_a;
+    height_b = src.height_b;
+    for (int i = 0; i < 4; i++) {
+        sceVu0CopyVector(vertex[i], src.vertex[i]);
+    }
+    std::ranges::copy(src.packet, packet);
+    visual = src.visual;
+    std::ranges::copy(src.color, color);
+    wave_speed = src.wave_speed;
+    damping = src.damping;
+    height_scale = src.height_scale;
+    distortion = src.distortion;
+    tags_built = src.tags_built;
+    frame = src.frame;
     return *this;
 }
 
