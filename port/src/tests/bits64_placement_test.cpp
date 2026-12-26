@@ -15,6 +15,7 @@
 #include "mdt.hpp"
 #include "objanime.hpp"
 #include "sysmes.hpp"
+#include "water.hpp"
 
 namespace dc::test {
 
@@ -192,6 +193,42 @@ TEST(Bits64Placement, FramesFitTheirRuns) {
     auto *frames = new (RetailRun(arena, 3 * sizeof(CFrameVu1) / 16)) CFrameVu1[3];
     EXPECT_EQ(reinterpret_cast<u_char *>(frames), reinterpret_cast<u_char *>(drawn + 1));
     EXPECT_GE(arena.Next(), End(frames, 3));
+}
+
+// UraDungeonMap takes MainDungeonMap's surface by assignment, and Hamon and DrawVu1 use both of each buffer.
+TEST(Bits64Placement, CopiedWaterKeepsItsPointersAndParameters) {
+    std::array<float, 2> heights{};
+    std::array<u_int, 2> packets{};
+    CVisualVu1           visual;
+    CWater               front;
+    front.height = &heights[1];
+    front.height_a = heights.data();
+    front.height_b = &heights[1];
+    front.packet[1] = packets.data();
+    front.packet[2] = &packets[1];
+    front.visual.vu_data = packets.data();
+    front.visual.vu_size = 3;
+    front.tags_built = 1;
+    front.SetColor(1, 2, 3, 4);
+    front.SetParam(0.25f, 0.5f, 2.0f, 4.0f);
+    front.frame.SetVisual(&visual);
+
+    CWater back;
+    back = front;
+
+    EXPECT_EQ(back.height, front.height);
+    EXPECT_EQ(back.height_a, front.height_a);
+    EXPECT_EQ(back.height_b, front.height_b);
+    EXPECT_TRUE(std::ranges::equal(back.packet, front.packet));
+    EXPECT_EQ(back.visual.vu_data, front.visual.vu_data);
+    EXPECT_EQ(back.visual.vu_size, front.visual.vu_size);
+    EXPECT_TRUE(std::ranges::equal(back.color, front.color));
+    EXPECT_EQ(back.wave_speed, front.wave_speed);
+    EXPECT_EQ(back.damping, front.damping);
+    EXPECT_EQ(back.height_scale, front.height_scale);
+    EXPECT_EQ(back.distortion, front.distortion);
+    EXPECT_EQ(back.tags_built, front.tags_built);
+    EXPECT_EQ(back.frame.visual, front.frame.visual);
 }
 
 } // namespace dc::test

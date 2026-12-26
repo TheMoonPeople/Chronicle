@@ -33,11 +33,6 @@ public:
     CFrameVu1      frame;        /**< Places and draws the water surface. */
 
     /**
-     * Copies one surface over another, field by field.
-     */
-    CWater &operator=(CWater &src);
-
-    /**
      * Stores the ripple speed and damping and the two scales the surface is
      * drawn with.
      */
