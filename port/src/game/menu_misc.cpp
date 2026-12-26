@@ -55,8 +55,6 @@ int MenuWeaponModelInfo[10][2];
 
 namespace {
 
-// Defined straight after MenuWeaponModelInfo: InitMenuWeaponModelReference clears twelve entries
-// of that ten-entry table, and the two extra land here.
 float MenuCharaOldAmbient[4];
 
 constexpr std::array<int, 6> defWeapon = {ITEM_WEAPON_DAGGER_BROKEN, ITEM_WEAPON_WOODENSLINGSHOT_BROKEN, ITEM_WEAPON_MALLET_BROKEN, ITEM_WEAPON_GOLD_RING_BROKEN, ITEM_WEAPON_FIGHTING_STICK_BROKEN, ITEM_WEAPON_MACHINE_GUN_BROKEN};
@@ -646,10 +644,9 @@ std::pair<std::string, std::string> WeaponNames(int chara, int weapon_index) {
 } // namespace
 
 void InitMenuWeaponModelReference() {
-    for (int i = 0; i < 12; i++) {
-        int *entry = GetMenuWeaponModelInfo(i);
-        entry[0] = -1;
-        entry[1] = -1;
+    // Retail clears twelve entries, two past the table's end.
+    for (auto &entry : MenuWeaponModelInfo) {
+        std::ranges::fill(entry, -1);
     }
 }
 
