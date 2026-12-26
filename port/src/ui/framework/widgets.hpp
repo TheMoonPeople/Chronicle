@@ -29,6 +29,9 @@ public:
  */
 class Cursor {
 public:
+    static constexpr float kTipX = 26.0f; /**< Distance of the fingertip right of the hand's corner. */
+    static constexpr float kTipY = 14.0f; /**< Distance of the fingertip below the hand's corner. */
+
     /**
      * Constructs a hand cursor bound to the system gaiji texture.
      */
@@ -38,6 +41,11 @@ public:
      * Sets the target position that the cursor smoothly interpolates toward.
      */
     void SetTarget(float x, float y);
+
+    /**
+     * Sets the target position that brings the hand's fingertip to (tip_x, tip_y).
+     */
+    void PointAt(float tip_x, float tip_y) { SetTarget(tip_x - kTipX, tip_y - kTipY); }
 
     /**
      * Immediately teleports the cursor and its target to (x, y).

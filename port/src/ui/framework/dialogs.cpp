@@ -416,7 +416,7 @@ bool ListView::HandleInput(int                             total_items,
     float ptr_x = 0.0f;
     float ptr_y = 0.0f;
     if (MenuPointerHand(ptr_x, ptr_y)) {
-        const int hit = HitTest(ptr_x + 26.0f, ptr_y + 14.0f, total_items);
+        const int hit = HitTest(ptr_x + Cursor::kTipX, ptr_y + Cursor::kTipY, total_items);
         if (hit >= 0 && hit != m_selected) {
             m_selected = hit;
             ComMenuSePlay(MENU_SOUND_CURSOR);

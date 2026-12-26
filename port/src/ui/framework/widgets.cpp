@@ -111,8 +111,8 @@ void Cursor::Draw(int alpha) {
     float ptr_y = 0.0f;
 
     if (m_pointing) {
-        hand_x = m_pointer_x - 26.0f;
-        hand_y = m_pointer_y - 14.0f;
+        hand_x = m_pointer_x - kTipX;
+        hand_y = m_pointer_y - kTipY;
     } else if (MenuPointerHand(ptr_x, ptr_y)) {
         hand_x = m_cur_x = ptr_x;
         hand_y = m_cur_y = ptr_y;
