@@ -2379,8 +2379,6 @@ void CDungeonMap::buildEventData(int floor_no, int enabled, int place_atla) {
     int   special;
     int   object_count;
     int   valid;
-    int   event_x;
-    int   event_y;
     int   target_count;
 
     if (enabled != 1) {
@@ -2502,8 +2500,8 @@ void CDungeonMap::buildEventData(int floor_no, int enabled, int place_atla) {
 
                 this->events[event_no].kind = DNG_EVENT_ATRA;
                 this->events[event_no].placed_flag = 0;
-                this->events[event_no].origin_x = event_x;
-                this->events[event_no].origin_z = event_y;
+                this->events[event_no].origin_x = 0;
+                this->events[event_no].origin_z = 0;
                 this->events[event_no].index = this->atra_num;
                 sceVu0CopyVector(this->events[event_no].pos, object_pos);
                 this->events[event_no].radius = 13.0f;

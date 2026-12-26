@@ -2569,10 +2569,6 @@ ITEM_AUTO_GET ItemAutoGet;
 int ConvDebugSelectToExcelListNo(int selection) {
     int item_no = selection + 0x81;
 
-    if ((item_no > ITEM_WEAPON_SCORPION) && (item_no < ITEM_WEAPON_SUPER_STEVE)) {
-        return -1;
-    }
-
     if ((selection >= 0xF8) && (selection < 0x120)) {
         item_no = selection - 0xA7;
     }

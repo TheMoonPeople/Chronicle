@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <print>
 #include <string>
 #include <string_view>
 
@@ -3300,7 +3301,7 @@ int WeaponSelectKey() {
                             vs_value = 0;
                         }
 
-                        printf("now 0%\n");
+                        std::println("now 0%");
                     }
 
                     if (now == 1) {
@@ -3312,7 +3313,7 @@ int WeaponSelectKey() {
                             vs_value = 20;
                         }
 
-                        printf("now 20%\n");
+                        std::println("now 20%");
                     }
 
                     if (now == 2) {
@@ -3324,7 +3325,7 @@ int WeaponSelectKey() {
                             vs_value = 50;
                         }
 
-                        printf("now 50%\n");
+                        std::println("now 50%");
                     }
 
                     if (now == 3) {
@@ -3336,7 +3337,7 @@ int WeaponSelectKey() {
                             vs_value = 100;
                         }
 
-                        printf("now 100%\n");
+                        std::println("now 100%");
                     }
 
                     for (int i = 0; i < now; i++) {
