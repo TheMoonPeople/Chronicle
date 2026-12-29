@@ -4590,8 +4590,9 @@ void BattleActionPlay_Ruby(CCharacter *chara, int aimed) {
         }
 
         auto end = static_cast<float>(chara->motion_type.motion_info[11].end);
-
-        if (now >= end - 1.0f && now <= end) {
+		//If this is the first time here for an attack, now could contain a value from the previous attack and would incorrectly call EndAction.
+		//So lets test against driveNoInterpolate as well, as should be 1 if its the first time here for an attack.
+        if (now >= end - 1.0f && now <= end && driveNoInterpolate != 1) {
             EndAction(aimed == 0);
         }
     }
