@@ -8659,6 +8659,7 @@ void MenuClsMes::SetBuffInfo(short *buffer) {
 }
 
 void MenuClsMes::NowWeaponStatus(WEAPON_HAVE *selected_weapon) {
+    s16 prev_option_count = option_count;
     weapon = selected_weapon;
     option_flags = 1;
     option_count = 0;
@@ -8700,7 +8701,7 @@ void MenuClsMes::NowWeaponStatus(WEAPON_HAVE *selected_weapon) {
             window->mes_no[clear_slot] = 0;
         }
 
-        if (changed != 0) {
+        if (changed != 0 || prev_option_count != option_count) {
             message->mes_made = -1;
             message->MakeMesWin(422);
         }
