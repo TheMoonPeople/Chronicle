@@ -46,6 +46,12 @@ void now_loading_off();
 void init_now_loading(int title_number);
 
 /**
+ * Tells the loading screen that the load is done: what is left of its card or logos plays out
+ * quickly instead of at its full length (the Vita's loads are long enough already).
+ */
+void now_loading_hurry();
+
+/**
  * Draws the loading screen and advances its fade once per vertical sync.
  */
 int VSyncCallBack_Load(int field);

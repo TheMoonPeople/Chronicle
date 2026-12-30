@@ -17,7 +17,7 @@ constexpr int kGlobalQuads = 1690000;
 
 // GlobalDataBuffer hands out a host block with the same headroom as every other arena.
 unsigned char *GlobalBlock() {
-    return ArenaBlock(&GlobalDataBuffer, static_cast<std::size_t>(kGlobalQuads) * 16 * kArenaHeadroom);
+    return ArenaBlock(&GlobalDataBuffer, static_cast<std::size_t>(ArenaScale(kGlobalQuads)) * 16);
 }
 
 constexpr std::ptrdiff_t QuadBytes(int quads) {
@@ -103,7 +103,7 @@ void CDataAlloc2<1>::Align64() {
 }
 
 u_char *CDataAlloc<1, 1690000>::Alloc(int quads) {
-    constexpr int limit = kGlobalQuads * kArenaHeadroom;
+    constexpr int limit = ArenaScale(kGlobalQuads);
     CheckAllocation(this, used, quads, limit);
     u_char *allocation = GlobalBlock() + QuadBytes(used);
     used += quads;
@@ -111,7 +111,7 @@ u_char *CDataAlloc<1, 1690000>::Alloc(int quads) {
 }
 
 u_char *CDataAlloc<1, 1690000>::Alloc64(int quads) {
-    constexpr int limit = kGlobalQuads * kArenaHeadroom;
+    constexpr int limit = ArenaScale(kGlobalQuads);
     if (quads < 0) {
         ArenaOverflow(this, -1, limit);
     }
@@ -125,7 +125,7 @@ u_char *CDataAlloc<1, 1690000>::Alloc64(int quads) {
 }
 
 void CDataAlloc<1, 1690000>::Align64() {
-    constexpr int limit = kGlobalQuads * kArenaHeadroom;
+    constexpr int limit = ArenaScale(kGlobalQuads);
     if (used < 0 || used > limit) {
         ArenaOverflow(this, used, limit);
     }

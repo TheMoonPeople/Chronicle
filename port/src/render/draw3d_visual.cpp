@@ -12,6 +12,10 @@
 #include "renderinfo.hpp"
 #include "texture.hpp"
 
+#ifdef __vita__
+namespace gfx { bool VitaDropDraws(); }
+#endif
+
 namespace dc::render {
 
 using namespace dc::game;
@@ -163,6 +167,19 @@ void Draw3DDrawVisual(const Draw3DVisual &visual, const float model[4][4], const
     if (projected && !Draw3DShadowTargetActive()) {
         return;
     }
+#ifdef __vita__
+    // A tick whose picture is not drawn records nothing: leave out preparing the draw as well.
+    if (gfx::VitaDropDraws()) {
+        if (projected) {
+            MGPortCurrent().alpha.bits.a = 2;
+            MGPortCurrent().alpha.bits.b = 0;
+            MGPortCurrent().alpha.bits.c = 2;
+            MGPortCurrent().alpha.bits.d = 1;
+            MGPortCurrent().alpha.bits.fix = 0x80;
+        }
+        return;
+    }
+#endif
     bool lit = info.shadow_pass == 0 && info.unlit == 0;
     bool fog = info.fog_enabled != 0 && info.shadow_pass == 0;
 

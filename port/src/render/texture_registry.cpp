@@ -79,18 +79,39 @@ std::shared_ptr<const nlohmann::json> ParseBakedDocument(std::span<const std::ui
         std::shared_ptr<const nlohmann::json> parsed;
     };
 
-    thread_local CachedDocument cached;
-    cache_hit = enabled && cached.parsed && std::ranges::equal(bytes, cached.bytes);
-    if (cache_hit) {
-        return cached.parsed;
+#ifdef __vita__
+    // A town's texture bundles describe many pictures in documents well over 64 KB; the Vita took ~55 ms
+    // to parse one again for each picture. Keep the last four, of any size up to 8 MB.
+    constexpr std::size_t kKeep = 4, kMaxBytes = 8 * 1024 * 1024;
+#else
+    constexpr std::size_t kKeep = 1, kMaxBytes = 64 * 1024;
+#endif
+    thread_local std::array<CachedDocument, kKeep> cached;
+    thread_local std::size_t                        next_slot = 0;
+    cache_hit = false;
+    if (enabled) {
+        for (const CachedDocument &entry : cached) {
+            if (entry.parsed && std::ranges::equal(bytes, entry.bytes)) {
+                cache_hit = true;
+                return entry.parsed;
+            }
+        }
     }
+#ifdef __vita__
+    const auto parse_start = std::chrono::steady_clock::now();
+#endif
     auto parsed =
         std::make_shared<const nlohmann::json>(nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false));
-    if (enabled && bytes.size() <= 64 * 1024 && !parsed->is_discarded()) {
+#ifdef __vita__
+    std::fprintf(stderr, "texture document: %u bytes parsed in %.1f ms\n", static_cast<unsigned>(bytes.size()),
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - parse_start).count());
+#endif
+    if (enabled && bytes.size() <= kMaxBytes && !parsed->is_discarded()) {
         try {
-            std::vector<std::uint8_t> key(bytes.begin(), bytes.end());
-            cached.bytes = std::move(key);
-            cached.parsed = parsed;
+            CachedDocument &slot = cached[next_slot];
+            next_slot = (next_slot + 1) % kKeep;
+            slot.bytes.assign(bytes.begin(), bytes.end());
+            slot.parsed = parsed;
         } catch (const std::bad_alloc &) {
             // Retaining a parsed document is optional; this load can still proceed.
         }
@@ -132,19 +153,11 @@ struct BakedLoadTrace {
         const double          other_ms = total_ms - json_read_ms - json_parse_schema_ms - png_read_ms - png_decode_ms;
         const auto            cache = PngDecodeCacheGetStats();
         constexpr std::size_t kMaxText = 512;
-        std::fprintf(stderr,
-                     "perf load texture success picture %u mips %zu json_reads 1 json_bytes %zu "
-                     "png_reads %zu png_bytes %llu png_decodes %zu rgba_bytes %llu total_wall_ms %.6f "
-                     "json_read_wall_ms %.6f json_parse_schema_wall_ms %.6f png_read_wall_ms %.6f "
-                     "png_decode_wall_ms %.6f selection_assembly_other_wall_ms %.6f png_cache_hits %zu "
-                     "png_cache_resident_bytes %zu png_cache_entries %zu json_cache_hit %d "
-                     "doc_len %zu name_len %zu doc %.*s name %.*s\n",
-                     picture_index, png_reads, json_bytes, png_reads, static_cast<unsigned long long>(png_bytes),
-                     png_decodes, static_cast<unsigned long long>(rgba_bytes), total_ms, json_read_ms,
-                     json_parse_schema_ms, png_read_ms, png_decode_ms, other_ms, png_cache_hits, cache.resident_bytes,
-                     cache.entries, json_cache_hit, document.size(), name.size(),
-                     static_cast<int>(std::min(document.size(), kMaxText)), document.empty() ? "" : document.data(),
-                     static_cast<int>(std::min(name.size(), kMaxText)), name.empty() ? "" : name.data());
+        (void) kMaxText;
+        (void) cache;
+        std::println(stderr, "perf load texture picture {} json_bytes {} json_hit {} png_reads {} png_bytes {} png_decodes {} total_ms {:.1f} json_read_ms {:.1f} json_parse_ms {:.1f} png_read_ms {:.1f} png_decode_ms {:.1f} other_ms {:.1f}",
+                     picture_index, json_bytes, static_cast<int>(json_cache_hit), png_reads, png_bytes, png_decodes, total_ms,
+                     json_read_ms, json_parse_schema_ms, png_read_ms, png_decode_ms, other_ms);
     }
 };
 
@@ -729,6 +742,27 @@ void PortReleaseKey(unsigned key) {
     if (entry->owns_texture && entry->texture != gfx::kNullTexture && RendererUp()) {
         gfx::DestroyTexture(entry->texture);
     }
+#ifdef __vita__
+    // A named target goes with the last entry naming it: each area registers its frame targets
+    // again, often under new names, and the Vita hasn't the memory to keep every area's.
+    if (!entry->target.empty() && RendererUp()) {
+        const std::string name = entry->target;
+        bool still_named = false;
+        for (const Entry &other : Reg().entries) {
+            if (&other != entry && other.kind != EntryKind::Free && other.target == name) {
+                still_named = true;
+                break;
+            }
+        }
+        if (!still_named) {
+            const gfx::TextureHandle target = gfx::FindNamedRenderTarget(name);
+            if (target != gfx::kNullTexture) {
+                std::fprintf(stderr, "gfx: released target \"%s\"\n", name.c_str());
+                gfx::DestroyTexture(target);
+            }
+        }
+    }
+#endif
     *entry = Entry{};
 }
 

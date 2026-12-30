@@ -8,7 +8,10 @@
 // Retail halted on a failed assertion. The game prints its own context on stdout first (LoadFile
 // names the file), so stdout is flushed ahead of the message. _Exit, not exit: static destructors
 // would tear down the renderer under a frame the game may have open.
-#ifdef __ANDROID__
+#if defined(__vita__)
+// newlib declares __assert first, with GNU noreturn; a C++ [[noreturn]] may not follow it.
+extern "C" __attribute__((noreturn)) void __assert(const char *file, int line, const char *expression) {
+#elif defined(__ANDROID__)
 extern "C" [[noreturn]] void __assert(const char *file, int line, const char *expression) {
 #else
 [[noreturn]] void __assert(const char *file, int line, const char *expression) {
@@ -39,8 +42,8 @@ unsigned int dc::app::GameRandomStateForTrace() {
     return g_rand_state;
 }
 
-// glibc declares these noexcept; Apple's libc and the Windows CRT do not.
-#if defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)
+// glibc declares these noexcept; Apple's libc, the Windows CRT and the Vita's newlib do not.
+#if defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__) || defined(__vita__)
 #define LIBC_NOEXCEPT
 #else
 #define LIBC_NOEXCEPT noexcept

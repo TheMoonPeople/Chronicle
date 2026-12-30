@@ -910,6 +910,11 @@ int RunGame([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
         }
         g_autosaved_floor = -1;
         GameLoadTraceCheckpoint("mode_init_done");
+#ifdef __vita__
+        // The load is done: the logos or the area's card finish quickly rather than run their full
+        // length (8 s of logos at launch after everything was loaded).
+        now_loading_hurry();
+#endif
 
         NextMapNo = -1;
         // check_now_loading pumps the clock while the loading screen runs.

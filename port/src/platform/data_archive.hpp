@@ -11,6 +11,34 @@
 
 namespace dc::platform {
 
+#ifdef __vita__
+/**
+ * The few std::ifstream calls DataArchive makes, over the Vita's own file calls: newlib's file
+ * offsets are 32-bit, and the game's data.zip is over 4 GiB.
+ */
+class VitaArchiveFile {
+public:
+    explicit VitaArchiveFile(const std::filesystem::path &path, std::ios::openmode = std::ios::binary);
+    ~VitaArchiveFile();
+    VitaArchiveFile(const VitaArchiveFile &) = delete;
+    VitaArchiveFile &operator=(const VitaArchiveFile &) = delete;
+    bool             operator!() const { return !ok_; }
+    explicit         operator bool() const { return ok_; }
+    void             clear() { ok_ = fd_ >= 0; }
+    VitaArchiveFile &seekg(std::int64_t offset);
+    VitaArchiveFile &read(char *data, std::int64_t size);
+    VitaArchiveFile &ignore(std::int64_t size);
+    std::int64_t     gcount() const { return count_; }
+    std::uint64_t    Size() const;
+
+private:
+    int          fd_ = -1;
+    std::int64_t position_ = 0;
+    std::int64_t count_ = 0;
+    bool         ok_ = false;
+};
+#endif
+
 /**
  * Reads a conventional ZIP archive of game data.
  *
@@ -59,7 +87,7 @@ private:
         Entry                 entry;
         std::uint32_t         crc = 0;
         std::uint32_t         compressed_size = 0;
-        std::uint32_t         local_header_offset = 0;
+        std::uint64_t         local_header_offset = 0;
         Method                method = Method::Stored;
         std::uint16_t         flags = 0;
         mutable std::uint64_t data_offset = 0;
@@ -69,7 +97,11 @@ private:
     std::filesystem::path       path_;
     mutable std::vector<Record> records_;
     mutable std::mutex          stream_mutex_;
+#ifdef __vita__
+    mutable VitaArchiveFile     stream_;
+#else
     mutable std::ifstream       stream_;
+#endif
     std::uint64_t               central_directory_offset_ = 0;
 };
 

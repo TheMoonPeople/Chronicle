@@ -89,6 +89,10 @@
 #include "weaponlevelup.hpp"
 #include "wind.hpp"
 
+#ifdef __vita__
+namespace gfx { bool VitaTickShown(); bool VitaTickDrawn(); bool VitaPerfMode(); }
+#endif
+
 namespace dc::game {
 
 using namespace dc::dialog;
@@ -288,6 +292,30 @@ void                OpenDoorMode();
 void                TalkMode();
 void                EventMode();
 void                EditPartsObjectOnOff();
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+extern "C" void VitaLogicProf(int slot, unsigned long long us);
+namespace {
+struct VitaScope {
+    int slot; unsigned long long t0;
+    explicit VitaScope(int s) : slot(s), t0(sceKernelGetProcessTimeWide()) {}
+    ~VitaScope() { VitaLogicProf(slot, sceKernelGetProcessTimeWide() - t0); }
+};
+}
+#define VITA_CAT2(a, b) a##b
+#define VITA_CAT(a, b) VITA_CAT2(a, b)
+#define VITA_SCOPE(slot) VitaScope VITA_CAT(vita_scope_, __LINE__)(slot)
+#define VITA_TIMED(slot, stmt) do { VitaScope vita_scope_t(slot); stmt; } while (0)
+namespace {
+unsigned long long g_vita_mark_t = 0;
+}
+#define VITA_MARK(what) do { unsigned long long n_ = sceKernelGetProcessTimeWide(); if (g_vita_mark_t) std::fprintf(stderr, "load: %-60s %8.1f ms\n", what, (n_ - g_vita_mark_t) / 1000.0); g_vita_mark_t = n_; } while (0)
+#else
+#define VITA_MARK(what)
+#define VITA_SCOPE(slot)
+#define VITA_TIMED(slot, stmt) do { stmt; } while (0)
+#endif
+
 void                MainMode();
 void                EditMode();
 
@@ -334,7 +362,17 @@ struct GameDrawSpan {
     std::uint32_t count = 0;
 };
 
-std::array<GameDrawSpan, static_cast<std::size_t>(GameDrawPhase::Count)> game_draw_spans;
+using GameDrawSpans = std::array<GameDrawSpan, static_cast<std::size_t>(GameDrawPhase::Count)>;
+// On the Vita a second set holds the ticks whose picture is not drawn, which skip most of the drawing.
+GameDrawSpans game_draw_spans;
+GameDrawSpans game_draw_spans_skipped;
+GameDrawSpans &GameDrawSpansNow() {
+#ifdef __vita__
+    return gfx::VitaTickDrawn() ? game_draw_spans : game_draw_spans_skipped;
+#else
+    return game_draw_spans;
+#endif
+}
 std::uint64_t                                                            far_villager_marks = 0;
 
 /**
@@ -345,8 +383,12 @@ class GameDrawTrace {
 public:
     GameDrawTrace() {
         static const bool enabled = [] {
+#if 0
+            return true;
+#else
             const char *setting = std::getenv("DC_PERF_GAME_PHASES");
             return setting != nullptr && std::string_view(setting) == "1";
+#endif
         }();
         enabled_ = enabled;
         start_ = Start();
@@ -360,8 +402,13 @@ public:
             return;
         }
         Finish(GameDrawPhase::Main, start_);
-        const std::uint32_t calls = game_draw_spans[static_cast<std::size_t>(GameDrawPhase::Main)].count;
+        const std::uint32_t calls = game_draw_spans[static_cast<std::size_t>(GameDrawPhase::Main)].count +
+                                    game_draw_spans_skipped[static_cast<std::size_t>(GameDrawPhase::Main)].count;
+#ifdef __vita__
+        if (calls < 600) {
+#else
         if (calls < 120) {
+#endif
             return;
         }
         constexpr std::array<const char *, static_cast<std::size_t>(GameDrawPhase::Count)> names = {
@@ -391,19 +438,22 @@ public:
             "effects",
             "final_2d",
         };
-        for (std::size_t first = 0; first < game_draw_spans.size(); first += 4) {
-            std::string report = std::format("cpu gamephases {} calls mean/max ms:", calls);
-            if (first == 0) {
-                report += std::format(" far_marks={}", far_villager_marks);
+        for (const GameDrawSpans *spans : {&game_draw_spans, &game_draw_spans_skipped}) {
+            if ((*spans)[static_cast<std::size_t>(GameDrawPhase::Main)].count == 0) {
+                continue;
             }
-            for (std::size_t phase = first; phase < std::min(first + 4, game_draw_spans.size()); ++phase) {
-                const GameDrawSpan &span = game_draw_spans[phase];
-                const double        mean = span.count == 0 ? 0.0 : span.total / static_cast<double>(span.count);
-                report += std::format(" {}[{}]={:.3f}/{:.3f}", names[phase], span.count, mean, span.maximum);
+            std::string report = std::format("cpu gamephases {} mean ms (longest):", spans == &game_draw_spans ? "drawn ticks" : "skipped ticks");
+            for (std::size_t phase = 0; phase < spans->size(); ++phase) {
+                const GameDrawSpan &span = (*spans)[phase];
+                if (span.count == 0) {
+                    continue;
+                }
+                report += std::format(" {}[{}]={:.2f}({:.1f})", names[phase], span.count, span.total / static_cast<double>(span.count), span.maximum);
             }
             std::fprintf(stderr, "%s\n", report.c_str());
         }
         game_draw_spans = {};
+        game_draw_spans_skipped = {};
         far_villager_marks = 0;
     }
 
@@ -420,7 +470,7 @@ public:
             return;
         }
         const double  elapsed = std::chrono::duration<double, std::milli>(GameDrawClock::now() - start).count();
-        GameDrawSpan &span = game_draw_spans[static_cast<std::size_t>(phase)];
+        GameDrawSpan &span = GameDrawSpansNow()[static_cast<std::size_t>(phase)];
         span.total += elapsed;
         span.maximum = std::max(span.maximum, elapsed);
         ++span.count;
@@ -854,6 +904,9 @@ void FormatInto(char (&buffer)[N], std::format_string<Args...> format, Args &&..
 } // namespace
 
 int EditInit(void * /*param*/) {
+#ifdef __vita__
+    g_vita_mark_t = sceKernelGetProcessTimeWide();
+#endif
     std::string map_path;
     std::string save_path;
     int         size = 0;
@@ -914,6 +967,7 @@ int EditInit(void * /*param*/) {
     EdNPCBuffer.limit = 326000;
     EdNPCBuffer.used = 0;
     SetPacketReadBuffer(30000, 140000);
+    VITA_MARK("SetPacketReadBuffer(30000, 140000);");
     EPartsInfoBuff.used = 0;
     EditArea = new (reinterpret_cast<u_long128 *>(EtcDataBuffer.Alloc(Quadwords<CEditArea>(4)))) CEditArea[4];
     pEditGround = new (reinterpret_cast<u_long128 *>(EtcDataBuffer.Alloc(Quadwords<CEditGround>(1)))) CEditGround;
@@ -965,6 +1019,7 @@ int EditInit(void * /*param*/) {
     }
 
     SndSetReadBuffer(read_buffer);
+    VITA_MARK("SndSetReadBuffer(read_buffer);");
 
     if (StartEventNo < 0) {
         int bgm = EditMapInfo->bgm_no;
@@ -997,6 +1052,7 @@ int EditInit(void * /*param*/) {
     }
 
     EdInitSoundSrc();
+    VITA_MARK("EdInitSoundSrc();");
     EdEventInfo.world_coord_enable = false;
     EdEventInfo.main_character = Chara;
     EdEventInfo.main_texture_animation = CharaTexAnimeData;
@@ -1020,6 +1076,7 @@ int EditInit(void * /*param*/) {
     EdEventData = nullptr;
     simple_event = 0;
     LoadScript();
+    VITA_MARK("LoadScript();");
     now_fog = EditMapInfo->fog[0];
     MainCamera.SetFollow(0.0f, 0.0f, 0.0f);
     MainCamera.Step(10);
@@ -1031,6 +1088,7 @@ int EditInit(void * /*param*/) {
     MainCamera.SetHeight(-10.0f);
     MainCamera.FollowOff();
     LoadTexture();
+    VITA_MARK("LoadTexture();");
 
     if (interior_test == 0) {
         LoadGroundData();
@@ -1086,8 +1144,10 @@ int EditInit(void * /*param*/) {
     }
 
     pEditGround->RemakeGrid();
+    VITA_MARK("pEditGround->RemakeGrid();");
     GameMode = ED_MODE_UNK_0;
     EdMoveCharaInit();
+    VITA_MARK("EdMoveCharaInit();");
     end_counter = 0;
     door_open_cnt = 0;
     EdStepTimeFlag = 1;
@@ -1119,7 +1179,9 @@ int EditInit(void * /*param*/) {
     EdCreateVillagerTable(EditMapInfo);
     EdInitVillagerControl();
     EdInitVillagerTable(NowTime, EditMapInfo);
+    VITA_MARK("EdInitVillagerTable(NowTime, EditMapInfo);");
     EdLoadMainChara("chara/c01d.chr", "info.cfg", &CharaBuffer);
+    VITA_MARK("EdLoadMainChara");
     sceVu0FVECTOR start_position = {0.0f, 0.0f, 0.0f, 1.0f};
     sceVu0FVECTOR start_rotation = {0.0f, 0.0f, 0.0f, 0.0f};
     sceVu0FVECTOR fade;
@@ -1141,6 +1203,7 @@ int EditInit(void * /*param*/) {
     EdEffectGroup.Initialize(EffectTable__3, 128);
     EdEffectGroup.Clear();
     EdInitMesParam();
+    VITA_MARK("EdInitMesParam();");
     EditMes1.tex_block = 26;
     EditEventMes1.tex_block = 26;
     EditMes1.tex_buff = MesWinTexBuff_01;
@@ -1204,6 +1267,7 @@ int EditInit(void * /*param*/) {
     CommonMenuMes3.SetBuff_system(SystemMes);
     EdClearSystemMes();
     EdInitOpenItemBox(TreasureCursorOpen, TreasureCursor);
+    VITA_MARK("EdInitOpenItemBox(TreasureCursorOpen, TreasureCursor);");
     exit_loop = 0;
     loop_counter = 0;
     key_counter = 0;
@@ -1238,6 +1302,7 @@ int EditInit(void * /*param*/) {
     EdInitThunderEffect();
     EdInitDrawDay();
     InitWorkBuffer();
+    VITA_MARK("InitWorkBuffer();");
     int event_no = StartEventNo;
 
     if (event_no < 0) {
@@ -1257,6 +1322,7 @@ int EditInit(void * /*param*/) {
 
     debug_flag_set = 1;
     ItemVolumeStep.CheckItemVolume();
+    VITA_MARK("ItemVolumeStep.CheckItemVolume();");
     return 0;
 }
 
@@ -1288,6 +1354,7 @@ struct ED_GRD_DATA {
  * Runs one frame of the editor and reports what it is to do next.
  */
 int EditLoop() {
+    VITA_SCOPE(0);
     goto_return_menu = 0;
 
     // Pausing is a walking action: an event must not open the pause menu, which reads state only
@@ -1520,7 +1587,7 @@ int EditLoop() {
             draw_clock = 0;
             TownMouseBegin(&MainCamera, pEditGround, MapNo, GameMode);
             MainMode();
-            MainEditMode();
+            VITA_TIMED(2, MainEditMode());
 
             if (EdCheckViewMode() == 0) {
                 NowCamera = static_cast<CCamera *>(&MainCamera);
@@ -1529,20 +1596,23 @@ int EditLoop() {
             }
 
             if (EdCheckViewMode() == 0) {
-                NowCamera->Step(1);
+                VITA_TIMED(3, NowCamera->Step(1));
             }
 
             break;
         case ED_MODE_WALK:
             if (loop_counter > 0) {
+                {
+                VITA_SCOPE(6);
                 TownMouseBegin(&MainCamera, pEditGround, MapNo, GameMode);
                 if (EdCheckViewMode() == 0) {
                     TownZoomBegin(&MainCamera, pEditGround, MapNo);
                 }
-                MainMode();
+                }
+                VITA_TIMED(1, MainMode());
             }
 
-            MainEditMode();
+            VITA_TIMED(2, MainEditMode());
 
             if (EdCheckViewMode() == 0) {
                 NowCamera = static_cast<CCamera *>(&MainCamera);
@@ -1551,7 +1621,7 @@ int EditLoop() {
             }
 
             if (EdCheckViewMode() == 0) {
-                NowCamera->Step(1);
+                VITA_TIMED(3, NowCamera->Step(1));
             }
 
             if (goto_cmp_event != 0) {
@@ -1572,11 +1642,11 @@ int EditLoop() {
             break;
         case ED_MODE_EVENT:
             NowCamera = static_cast<CCamera *>(&EventCamera);
-            MainEditMode();
+            VITA_TIMED(2, MainEditMode());
             EventMode();
             VillagerCollision();
             EdEventNPCStep();
-            NowCamera->Step(1);
+            VITA_TIMED(3, NowCamera->Step(1));
             draw_npc_cursor = 0;
             draw_clock = 0;
             goto_return_menu = 0;
@@ -1584,17 +1654,17 @@ int EditLoop() {
         case ED_MODE_TALK:
             NowCamera = static_cast<CCamera *>(&TalkCamera);
             TalkMode();
-            MainEditMode();
-            NowCamera->Step(1);
+            VITA_TIMED(2, MainEditMode());
+            VITA_TIMED(3, NowCamera->Step(1));
             draw_npc_cursor = 0;
             draw_clock = 0;
             break;
         case ED_MODE_GEORAMA:
             GamePad.SetAutoRepeat(PAD_DPAD, 20, 5);
             NowCamera = static_cast<CCamera *>(&EditCamera);
-            MainEditMode();
+            VITA_TIMED(2, MainEditMode());
             EditMode();
-            NowCamera->Step(1);
+            VITA_TIMED(3, NowCamera->Step(1));
             pEditGround->EditAreaClip(NowCamera, -1.0f);
 
             if (goto_cmp_event != 0) {
@@ -1622,9 +1692,9 @@ int EditLoop() {
             }
 
             OpenDoorMode();
-            MainEditMode();
+            VITA_TIMED(2, MainEditMode());
             door_open_cnt--;
-            NowCamera->Step(1);
+            VITA_TIMED(3, NowCamera->Step(1));
 
             if (door_open_cnt == 100 && EdInteriorDoorSound >= 0) {
                 sceVu0FVECTOR chara_pos;
@@ -1759,9 +1829,9 @@ int EditLoop() {
             Chara->Step();
             Chara->ClothStep(0);
             Chara->ShadowStep();
-            MainEditMode();
+            VITA_TIMED(2, MainEditMode());
             chg_time_cnt--;
-            NowCamera->Step(1);
+            VITA_TIMED(3, NowCamera->Step(1));
 
             if (chg_time_cnt < 0) {
                 while (ReadBGSync() != 0) {
@@ -1818,9 +1888,9 @@ int EditLoop() {
 
     if (GameMode != ED_MODE_GEORAMA && GameMode != ED_MODE_GEORAMA_MENU_INIT && GameMode != ED_MODE_RETURN_MENU_GEORAMA) {
         if (move_count > 0) {
-            pEditGround->EditAreaClip(NowCamera, -1.0f);
+            VITA_TIMED(4, pEditGround->EditAreaClip(NowCamera, -1.0f));
         } else {
-            pEditGround->EditAreaClip(NowCamera, 20000.0f);
+            VITA_TIMED(4, pEditGround->EditAreaClip(NowCamera, 20000.0f));
         }
     }
 
@@ -1831,7 +1901,7 @@ int EditLoop() {
             draw_sky = 0;
             edit_mode_draw = 1;
             edit_mode_grd_draw = 1;
-            EditMainDraw();
+            VITA_TIMED(5, EditMainDraw());
             break;
         case ED_MODE_UNK_0:
         case ED_MODE_WALK:
@@ -1853,7 +1923,7 @@ int EditLoop() {
         case ED_MODE_RETURN_MENU_WALK:
         case ED_MODE_RETURN_MENU_GEORAMA:
         case ED_MODE_DOOR_OPEN:
-            EditMainDraw();
+            VITA_TIMED(5, EditMainDraw());
             break;
         case ED_MODE_GEORAMA_MENU:
         case ED_MODE_MENU:
@@ -1865,6 +1935,7 @@ int EditLoop() {
     }
 
     CheckKeyLock();
+    VITA_SCOPE(7);
 
     sceVu0FVECTOR focus_pos;
 
@@ -2331,7 +2402,20 @@ void EditMainDraw() {
         }
 
         EdDrawOffMap = EdEventInfo.suppress_background;
+        // A tick whose picture is left out (the GL thread busy, or catching up) skips the drawing of
+        // the ground, the water and the depth of field: their calls only record drawing, which that
+        // tick throws away. Animation and the rest still advance.
+#ifdef __vita__
+        const bool picture = gfx::VitaTickDrawn();
+        const bool perf = gfx::VitaPerfMode(); // performance mode: no depth of field
+#else
+        const bool picture = true;
+        const bool perf = false;
+#endif
         EdDrawOffMapShadow = EdEventInfo.suppress_shadows;
+#ifdef __vita__
+        if (!gfx::VitaTickShown()) EdDrawOffMapShadow = 1; // no picture this tick: no shadow volumes
+#endif
 
         if (EdDrawOffMap == 0) {
             const auto sky_base_start = draw_trace.Start();
@@ -2341,7 +2425,7 @@ void EditMainDraw() {
 
             TexManager.ReloadTexture(Vif1Packet, 1);
             TexAnime.TexAnime(1);
-            pEditGround->DrawBaseGround();
+            if (picture) pEditGround->DrawBaseGround();
             draw_trace.Finish(GameDrawPhase::SkyBase, sky_base_start);
 
             // Georama mode draws the parts at walking's levels of detail, where retail drew them all at
@@ -2351,7 +2435,7 @@ void EditMainDraw() {
             constexpr int mid_lod = 0;
 
             const auto ground_first_start = draw_trace.Start();
-            pEditGround->Draw(NowTime, 1, far_lod, near_lod, mid_lod, near_lod);
+            if (picture) pEditGround->Draw(NowTime, 1, far_lod, near_lod, mid_lod, near_lod);
             draw_trace.Finish(GameDrawPhase::GroundFirst, ground_first_start);
 
             if (edit_mode_draw != 0) {
@@ -2367,7 +2451,7 @@ void EditMainDraw() {
             const auto ground_second_start = draw_trace.Start();
             TexManager.ReloadTexture(Vif1Packet, 2);
             TexAnime.TexAnime(2);
-            pEditGround->Draw(NowTime, 2, far_lod, near_lod, 0, 3);
+            if (picture) pEditGround->Draw(NowTime, 2, far_lod, near_lod, 0, 3);
             draw_trace.Finish(GameDrawPhase::GroundSecond, ground_second_start);
 
             if (edit_mode_draw != 0) {
@@ -2388,9 +2472,9 @@ void EditMainDraw() {
             const auto water_start = draw_trace.Start();
             TexManager.ReloadTexture(Vif1Packet, 0x15);
             TexAnime.TexAnime(0x15);
-            pEditGround->DrawWater(0x15);
+            if (picture) pEditGround->DrawWater(0x15);
 
-            switch (GameMode) {
+            switch (picture ? GameMode : ED_MODE_UNK_F) { // no picture: no frame copy for the water
                 case ED_MODE_WALK:
                 case ED_MODE_FISHING:
                 case ED_MODE_GEORAMA:
@@ -2430,7 +2514,7 @@ void EditMainDraw() {
             pEditGround->DrawRipple(0x15);
             draw_trace.Finish(GameDrawPhase::Water, water_start);
 
-            if (depth_of_field != 0) {
+            if (depth_of_field != 0 && picture && !perf) {
                 const auto far_dof_start = draw_trace.Start();
                 int        dof_level = 2;
 

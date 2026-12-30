@@ -16,16 +16,26 @@
 #ifdef __APPLE__
 #undef __assert
 #endif
-#ifdef __APPLE__
+// Some game data is placed in .rodata by name but written at run time. Apple's linker rejects that,
+// and the Vita's loader refuses a code segment it makes writable, so the placement is dropped there.
+#if defined(__APPLE__) || defined(__vita__)
 #define section(name)
 #endif
 
 #include "kazarov/port.h"
 
+// A handheld console build (the Switch or the PS Vita): fixed 60 Hz, no window sizing, no desktop options.
+#if defined(__SWITCH__) || defined(__vita__)
+#define DC_CONSOLE 1
+#endif
+
 /**
  * The Metrowerks runtime's assertion failure.
  */
-#if defined(__ANDROID__)
+#if defined(__vita__)
+// newlib declares __assert first, with GNU noreturn; a C++ [[noreturn]] may not follow it.
+extern "C" __attribute__((noreturn)) void __assert(const char *file, int line, const char *expression);
+#elif defined(__ANDROID__)
 extern "C" [[noreturn]] void __assert(const char *file, int line, const char *expression);
 #else
 [[noreturn]] void __assert(const char *file, int line, const char *expression);
@@ -50,12 +60,19 @@ T &Ps2Lvalue(T &&value) {
 #pragma clang diagnostic ignored "-Wmacro-redefined"
 #pragma push_macro("NULL")
 #define size_t ps2_size_t
-#ifdef _WIN32
-// Windows uses LLP64; the GS register bitfields require the PS2's 64-bit u_long.
+#if defined(__vita__)
+// newlib's <sys/types.h> declares its own u_long (32-bit here); it must be read before the rename.
+#pragma push_macro("size_t")
+#undef size_t
+#include <sys/types.h>
+#pragma pop_macro("size_t")
+#endif
+#if defined(_WIN32) || defined(__vita__)
+// Windows (LLP64) and the Vita (ILP32) have a 32-bit long; the GS register bitfields require the PS2's 64-bit u_long.
 #define u_long ps2_native_u_long
 #endif
 #include "types.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__vita__)
 #undef u_long
 #define u_long u64
 #endif

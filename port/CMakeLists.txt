@@ -12,7 +12,7 @@ enable_language(CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NINTENDO_SWITCH)
+if(NINTENDO_SWITCH OR VITA)
     # newlib exposes some POSIX declarations only outside strict ISO mode.
     set(CMAKE_CXX_EXTENSIONS ON)
 else()
@@ -36,6 +36,8 @@ include(${KZ_ROOT}/cmake/KazarovPort.cmake)
 
 if(NINTENDO_SWITCH)
     include(${CMAKE_CURRENT_SOURCE_DIR}/switch/switch.cmake)
+elseif(VITA)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/vita/vita.cmake)
 endif()
 
 # Python runs the port override script from the Kazarov submodule.
@@ -56,6 +58,8 @@ endforeach()
 kz_port_host_library(dc_host)
 if(NINTENDO_SWITCH)
     dc_switch_host(dc_host)
+elseif(VITA)
+    dc_vita_host(dc_host)
 endif()
 # Chronicle still loads retail HD/BD/SQ audio. These compatibility declarations extend the shared
 # semantic audio API; every host and game unit must see the same class definitions.
@@ -66,7 +70,7 @@ set(PORT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
 file(GLOB_RECURSE GAME_SOURCES CONFIGURE_DEPENDS ${GAME_DIR}/*.cpp)
 file(GLOB_RECURSE PORT_SOURCES CONFIGURE_DEPENDS ${PORT_DIR}/*.cpp)
 list(FILTER PORT_SOURCES EXCLUDE REGEX "/tests/|^${GAME_DIR}/")
-if(NINTENDO_SWITCH)
+if(NINTENDO_SWITCH OR VITA)
     list(FILTER PORT_SOURCES EXCLUDE REGEX "/platform/(discord|firstrun)\.cpp$")
 endif()
 set(PORT_DEFINITIONS PORT PAL)
@@ -89,8 +93,8 @@ endif()
 # arm64 clang fuses a*b+c into one rounding by default; x86-64 has no FMA in its
 # baseline. Off everywhere so the game's arithmetic rounds the same on both.
 target_compile_options(dc_options INTERFACE -ffp-contract=off)
-if(ANDROID)
-    # PS2's s8 is plain char; arm64 clang otherwise treats its table sentinels as unsigned.
+if(ANDROID OR VITA)
+    # PS2's s8 is plain char; ARM compilers otherwise treat its table sentinels as unsigned.
     target_compile_options(dc_options INTERFACE -fsigned-char)
 endif()
 
@@ -166,6 +170,8 @@ kz_port_sce_sources(DC_SCE_SOURCES LIBS libvu0 libpad libmc sifdev sifrpc eekern
 add_library(dc_port OBJECT ${PORT_LIB_SOURCES} ${DC_SCE_SOURCES})
 if(NINTENDO_SWITCH)
     dc_switch_port(dc_port)
+elseif(VITA)
+    dc_vita_port(dc_port)
 endif()
 target_link_libraries(dc_port PRIVATE dc_options SDL3::SDL3 Vulkan::Vulkan nlohmann_json::nlohmann_json fastgltf::fastgltf kz_port_headers)
 # port/src, the generated headers, dcdata's header-only core and the stb directories: captionfont.cpp
@@ -195,7 +201,7 @@ target_compile_options(dc_port PRIVATE -Wall -Wno-mismatched-tags -Wno-unused-la
 # ordinary definitions in the game units (EditGaijiTbl in
 # port/src/game/clsmes.cpp). GetItem in port/src/game/dngstatusdata.cpp reads WeaponList directly rather than
 # through ItemPutListTbl12_bytes.
-if(NINTENDO_SWITCH)
+if(NINTENDO_SWITCH OR VITA)
     set(DC_LINK_OPTIONS -Wl,--gc-sections)
 elseif(WIN32)
     set(DC_LINK_OPTIONS -fuse-ld=lld -Wl,--gc-sections -Wl,--error-limit=0)
@@ -232,6 +238,8 @@ endif()
 dc_link_game(${darkcloud_target})
 if(NINTENDO_SWITCH)
     dc_switch_nro(darkcloud)
+elseif(VITA)
+    dc_vita_vpk(darkcloud)
 endif()
 if(WIN32)
     target_link_options(darkcloud PRIVATE -municode)
@@ -240,7 +248,7 @@ if(WIN32)
 endif()
 
 include(GNUInstallDirs)
-if(NOT ANDROID AND NOT NINTENDO_SWITCH)
+if(NOT ANDROID AND NOT NINTENDO_SWITCH AND NOT VITA)
     install(TARGETS darkcloud RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
@@ -279,10 +287,10 @@ endif()
 
 # The tests use an installed GoogleTest, or fetch one at configure time; a build with neither turns them off.
 option(DC_BUILD_TESTS "Build darkcloud_tests" ON)
-if(DC_BUILD_TESTS AND NOT ANDROID AND NOT NINTENDO_SWITCH)
+if(DC_BUILD_TESTS AND NOT ANDROID AND NOT NINTENDO_SWITCH AND NOT VITA)
     enable_testing()
     add_subdirectory(src/tests)
 endif()
-if(NOT ANDROID AND NOT NINTENDO_SWITCH)
+if(NOT ANDROID AND NOT NINTENDO_SWITCH AND NOT VITA)
     add_subdirectory(${CMAKE_SOURCE_DIR}/tools/dcdata ${CMAKE_BINARY_DIR}/tools/dcdata)
 endif()

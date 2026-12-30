@@ -57,6 +57,12 @@
 #include "sysmes.hpp"
 #include "texture.hpp"
 
+#ifdef __vita__
+namespace gfx { bool VitaTickShown(); }
+#include <psp2/kernel/processmgr.h>
+extern "C" void VitaLogicProf(int slot, unsigned long long us);
+#endif
+
 namespace dc::game {
 
 using namespace dc::render;
@@ -1794,6 +1800,9 @@ void EdDrawCharacter(CCharacter *player, int player_draw_mask, int npc_count, CN
         }
     }
 
+#ifdef __vita__
+    if (!gfx::VitaTickShown()) draw_shadows = 0; // no picture this tick: no shadow volumes
+#endif
     if (draw_shadows != 0) {
         sceVu0FMATRIX light_direction;
         sceVu0FMATRIX shadow_direction;
@@ -1808,6 +1817,9 @@ void EdDrawCharacter(CCharacter *player, int player_draw_mask, int npc_count, CN
         TexManager.ReloadTexture(Vif1Packet, 22);
         MGBeginDrawShadow(*reinterpret_cast<sceGsTex0 *>(&TexManager.GetTexture("shadow_buff", -1)->tex0));
 
+#ifdef __vita__
+        const unsigned long long vita_shadow_t0 = sceKernelGetProcessTimeWide();
+#endif
         if (player_draw_mask & 2) {
             player->DrawShadow();
         }
@@ -1820,6 +1832,9 @@ void EdDrawCharacter(CCharacter *player, int player_draw_mask, int npc_count, CN
         }
 
         MGEndDrawShadow(0x34);
+#ifdef __vita__
+        VitaLogicProf(11, sceKernelGetProcessTimeWide() - vita_shadow_t0);
+#endif
         MGSetPLight(light_direction, light_colour);
     }
 

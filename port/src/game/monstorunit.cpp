@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "monstorunit.hpp"
 
 #include <libvu0.h>
@@ -42,6 +43,10 @@
 #include "texture.hpp"
 #include "userstatus.hpp"
 #include "weaponelement.hpp"
+
+#ifdef __vita__
+namespace gfx { int VitaShadowBudget(); }
+#endif
 
 namespace dc::game {
 
@@ -919,6 +924,27 @@ void CMonstorUnit::DrawShadowMonstor() {
     sceVu0FVECTOR light = {0.0f, 1.0f, 0.0f, 0.0f};
     const float   detail_distance = ConfigDetailDistance();
 
+#ifdef __vita__
+    // The Vita builds each shadow volume on the CPU, a few ms apiece: only the monsters nearest the
+    // player cast one, so a crowded room does not slow the game down.
+    const int kVitaShadowCasters = gfx::VitaShadowBudget(); // 4, fewer while the game falls behind
+    int           casters[16];
+    int           caster_count = 0;
+    for (int i = 0; i < 16; i++) {
+        const MONSTOR &mon = monster[i];
+        const bool     drawn = mon.state == 2 || (mon.state == 1 && mon.player_distance < detail_distance);
+        if (drawn && mon.shadow_visible != 0 && mon.revealed != 0 && chara[i][0].shadow_frame != nullptr) {
+            casters[caster_count++] = i;
+        }
+    }
+    std::sort(casters, casters + caster_count,
+              [&](int a, int b) { return monster[a].player_distance < monster[b].player_distance; });
+    caster_count = std::min(caster_count, std::max(0, kVitaShadowCasters));
+    for (int k = 0; k < caster_count; k++) {
+        const int      i = casters[k];
+        const MONSTOR &mon = monster[i];
+        CCharacter    &character = chara[i][0];
+#else
     for (int i = 0; i < 16; i++) {
         const MONSTOR &mon = monster[i];
         const bool     drawn = mon.state == 2 || (mon.state == 1 && mon.player_distance < detail_distance);
@@ -928,6 +954,7 @@ void CMonstorUnit::DrawShadowMonstor() {
         }
 
         CCharacter &character = chara[i][0];
+#endif
         if (character.shadow_frame == nullptr) {
             continue;
         }
