@@ -2712,6 +2712,10 @@ void WeaponMenuSelect() {
                 BtlMDSBuildCnt = 0;
                 MenuWepLevelUp.buildup_complete = 0;
                 MenuExTextureReadFlag++;
+                if (BtlMenuMode == BATTLE_MENU_MODE_DUNGEON && BtlMenuStatusPt->cur_chara == CHARA_OSMOND && WepMenu.chara == CHARA_OSMOND) {
+                    StartReadBG();
+                    DngWepEffectReadStart();
+                }
             }
 
             break;
